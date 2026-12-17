@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.5.0 for iPhone and iPad
+# ArtSoul Pulse 0.6.0 for iPhone and iPad
 
 [Русская инструкция](README.md)
 
@@ -18,6 +18,14 @@ open Pulse.xcodeproj
 Select a simulator and run **Product → Test**. Repeat with the scheme language set to English and Russian. For a personal device, choose your development team and a unique bundle identifier under **Signing & Capabilities**. Select your iPhone and press **Run**. Set a device passcode before testing unlock.
 
 GitHub Actions builds both the unsigned iPhone archive and Simulator app. [Install a downloaded project](../docs/iphone-install.md#english). Check XCTest results for the selected commit. Device signing, permissions and ringing still need on-device verification.
+
+## Check what your iPhone supports
+
+Open the device check in Pulse to see the current microphone, speech recognition and alarm permissions. Checking does not request access or start recording. AlarmKit requires iOS 26 or later.
+
+For calls, Pulse checks whether iOS can open a phone link. Connectivity and call completion depend on your device and carrier. The system contact picker shares only the number you select. Pulse needs no access to the rest of your address book.
+
+To change permissions, open the app’s system settings from Pulse. Pulse locks before opening Settings. Unlock Pulse when you return and run the check again.
 
 ## One-time alarms in Pulse
 
@@ -42,7 +50,11 @@ The bundled interface can follow the app language or use the manual selection in
 
 In **My phrases and dictation language**, select **Device language** to use the first entry in the iOS language list. For example, you can dictate a phrase in Polish when Polish is first, while keeping Pulse in English. Pulse checks [Apple Speech support](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportedlocales%28%29) and prefers an exact regional match. Another region is allowed only within the same language and script. If none is supported, use the keyboard. This mode does not translate phrases or change the app language, Siri, spoken replies or ordinary dictation.
 
-Tap the microphone. Pulse asks for consent once per unlocked session and iOS controls its own speech and microphone permissions. Say a short request such as “Weather in Warsaw.” One utterance lasts at most 15 seconds. Only the final text reaches the UI. Pulse requires local speech recognition where supported. Apple may process the audio otherwise. Pulse does not store a dictation audio file. Keep credentials and sensitive information out of voice commands.
+Tap the microphone and confirm dictation. By default, consent lasts until Pulse locks. You can choose to remember your dictation preference for future sessions. Listening for your assistant’s name and conversation mode each require separate confirmation.
+
+iOS manages speech recognition and microphone access separately. Pulse asks only for permissions that are still undecided. If you have denied either one, Pulse skips the other prompt. Use the keyboard or change permissions in Settings.
+
+Say a short request such as “Weather in Warsaw.” One utterance lasts at most 15 seconds. Only the final text reaches the UI. Pulse requires local speech recognition where supported. Apple may process the audio otherwise. Pulse does not store a dictation audio file. Keep credentials and sensitive information out of voice commands.
 
 In conversation mode, you can separately opt in to listening again after a spoken reply. Tap **Stop** to end it. Recording stops when Pulse becomes inactive. Backgrounding closes the session.
 
@@ -69,8 +81,12 @@ iOS handles Siri activation. Pulse has no background listener. Both actions requ
 
 The built-in web interface is served from the app bundle, without a network listener. The native app and Safari use separate storage. App switching hides the interface, but an active screen can still be recorded. This prototype has no independent security audit or remote session revocation.
 
-## Dictation bridge
+## Device checks and dictation bridge
+
+From the device check screen, call `window.webkit.messageHandlers.pulseCapabilities.postMessage({})`. The `pulse-capabilities` event contains `platform: "ios"`, permission states `mic`, `speech`, `alarm` and booleans `call`, `contacts`, `settings` in its `detail`. Permission states are `granted`, `prompt`, `denied`, `unavailable` or `unknown`. The `contacts` flag indicates system phone picker support. When the user taps the settings button, call `window.webkit.messageHandlers.pulseSettings.postMessage({})`. Both handlers accept only an empty object.
 
 Check `window.PulseIOSVoiceTurns === true` and send `pulseListen.postMessage({id, locale})` with a fresh ID for each utterance. Use a short string or a nonnegative safe integer. For ordinary speech, use the app locale. With `locale: 'device'`, Swift reads only `Locale.preferredLanguages.first` and matches it against `SFSpeechRecognizer.supportedLocales()`. The `pulse-voice` event carries `detail: {id, text}` with an empty string on failure. Ignore any event with a mismatched ID. Stop only the active turn with `pulseStopListening.postMessage({id})`. Passing null cancels the current turn unconditionally. Older string requests keep string replies. IDs provide correlation only.
+
+For requests with an ID, denied access returns empty text with `error: "denied"` in `detail`. If recognition cannot start, the error is `"unavailable"`. Stop listening for further turns on either error.
 
 [Apple App Intents](https://developer.apple.com/videos/play/wwdc2025/244/) · [Shortcut localization](https://developer.apple.com/videos/play/tech-talks/10168/?time=902) · [Speech recognition](https://developer.apple.com/documentation/speech/sfspeechrecognizer) · [On-device support](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)

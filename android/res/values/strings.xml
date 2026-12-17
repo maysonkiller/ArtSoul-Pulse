@@ -7,6 +7,7 @@
     <string name="voice_prompt">Команда для Pulse</string>
     <string name="mic_denied">Разрешите микрофон в настройках Pulse или используйте диктовку клавиатуры.</string>
     <string name="mic_fallback">Используйте микрофон клавиатуры для диктовки.</string>
+    <string name="settings_unavailable">Откройте настройки Android → Приложения → Pulse → Разрешения.</string>
     <string name="phone_fallback">Введите номер вручную.</string>
     <string name="files_unavailable">Не удалось открыть камеру или файл.</string>
     <string name="invalid_result">Не удалось прочитать результат. Проверьте формат и повторите.</string>

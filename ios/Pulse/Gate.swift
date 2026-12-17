@@ -15,12 +15,12 @@ final class Gate: UIViewController {
     private var alarmReview: PulseAlarmRequest?
     private var afterAlarmPrompt: (() -> Void)?
     private var handlers: [String] {
-        ["pickPhone", "pulseListen", "pulseStopListening"] +
+        ["pickPhone", "pulseListen", "pulseStopListening"] + CapabilityRequest.allCases.map(\.rawValue) +
             (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms"])
     }
     private let speech = VoiceInput()
     private var voiceTurn: VoiceTurn?
-    private var pendingVoiceReset = false
+    private var pendingVoiceReset: (() -> Void)?
     private var confirm: ((Bool) -> Void)?
     private var frameDownload: WKDownload?
     private weak var framePicker: UIDocumentPickerViewController?
@@ -108,7 +108,7 @@ final class Gate: UIViewController {
         let resumeAlarm = afterAlarmPrompt
         afterAlarmPrompt = nil
         resumeAlarm?()
-        if pendingVoiceReset { finishVoice("") }
+        pendingVoiceReset?()
         deliverSuggestion()
     }
 
@@ -183,19 +183,21 @@ final class Gate: UIViewController {
     private func cancelVoice() {
         speech.cancel()
         voiceTurn = nil
-        pendingVoiceReset = false
+        pendingVoiceReset = nil
     }
 
-    private func finishVoice(_ text: String) {
+    private func finishVoice(_ text: String, error: VoiceTurn.Failure? = nil) {
         guard let turn = voiceTurn else { return }
         guard active else {
-            pendingVoiceReset = true
+            // Permission dialogs can deactivate the scene. Retain the reason
+            // to stop the pending turn, never a transcript from an inactive app.
+            pendingVoiceReset = { [weak self] in self?.finishVoice("", error: error) }
             return
         }
-        pendingVoiceReset = false
+        pendingVoiceReset = nil
         voiceTurn = nil
         // Capture the ID in the payload before crossing the asynchronous JS boundary.
-        send("pulse-voice", value: turn.detail(text))
+        send("pulse-voice", value: turn.detail(text, error: error))
     }
 
     private func send(_ event: String, value: Any) {
@@ -290,6 +292,18 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard ready, message.frameInfo.isMainFrame, let browser = web,
               message.webView === browser, browser.url == Assets.entry else { return }
+        if let request = CapabilityRequest(name: message.name, body: message.body) {
+            guard active else { return }
+            switch request {
+            case .status:
+                send("pulse-capabilities", value: PulseCapabilities.current.detail)
+            case .settings:
+                guard presentedViewController == nil, confirm == nil, alarmReview == nil else { return }
+                lock()
+                openSettings()
+            }
+            return
+        }
         if message.name == "pulseSetAlarm" {
             if let request = PulseAlarmRequest(body: message.body) { reviewAlarm(request) }
             return
@@ -307,9 +321,9 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
             cancelVoice()
             voiceTurn = turn
             guard active, presentedViewController == nil else { finishVoice(""); return }
-            speech.start(locale: turn.locale) { [weak self, weak browser] text in
+            speech.start(locale: turn.locale) { [weak self, weak browser] text, error in
                 guard let self, let browser, self.web === browser, self.ready, self.voiceTurn == turn else { return }
-                self.finishVoice(text)
+                self.finishVoice(text, error: error)
             }
             return
         }
@@ -331,8 +345,8 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
 }
 
 extension Gate: WKUIDelegate {
-    // The local UI asks for microphone consent once per session, and separately
-    // for conversation mode. Unhandled JS confirm() would always resolve false.
+    // The local UI handles dictation consent and separate standby and conversation
+    // confirmations. Unhandled JS confirm() would always resolve false.
     func webView(_ browser: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         guard ready, active, frame.isMainFrame, browser === web, browser.url == Assets.entry,

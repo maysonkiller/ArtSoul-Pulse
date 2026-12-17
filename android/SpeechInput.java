@@ -10,16 +10,21 @@ import android.speech.RecognitionListener;
 import android.speech.SpeechRecognizer;
 
 import java.util.ArrayList;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /** Each turn owns its listener. Cancelling makes all later callbacks from that turn inert. */
 final class SpeechInput {
     private final Context context;
-    private final Consumer<String> result;
+    private final BiConsumer<String, String> result;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SpeechRecognizer current;
 
     SpeechInput(Context context, Consumer<String> result) {
+        this(context, (text, error) -> result.accept(text));
+    }
+
+    SpeechInput(Context context, BiConsumer<String, String> result) {
         this.context = context;
         this.result = result;
     }
@@ -50,8 +55,9 @@ final class SpeechInput {
             SpeechRecognizer turn = SpeechRecognizer.createSpeechRecognizer(context);
             current = turn;
             turn.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle p) {}
-                @Override public void onBeginningOfSpeech() {}
+                private boolean started;
+                @Override public void onReadyForSpeech(Bundle p) { started = true; }
+                @Override public void onBeginningOfSpeech() { started = true; }
                 @Override public void onRmsChanged(float db) {}
                 @Override public void onBufferReceived(byte[] bytes) {}
                 @Override public void onEndOfSpeech() {}
@@ -62,30 +68,37 @@ final class SpeechInput {
                     String text = "";
                     try { text = first(data.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)); }
                     catch (RuntimeException invalid) { /* Treat a malformed result as no match. */ }
-                    finish(turn, text);
+                    finish(turn, text, null);
                 }
 
                 @Override public void onError(int code) {
                     // Only switch to a separate recognizer when the service cannot start.
                     // Silence, cancellation or permission errors must never restart the microphone.
-                    finish(turn, code == SpeechRecognizer.ERROR_CLIENT ? null : "");
+                    if (!started && code == SpeechRecognizer.ERROR_CLIENT) finish(turn, null, null);
+                    else finish(turn, "", error(code));
                 }
             });
             turn.startListening(request(language));
-            ui.postDelayed(() -> finish(turn, ""), 30000);
+            ui.postDelayed(() -> finish(turn, "", null), 30000);
         } catch (SecurityException denied) {
             stop();
-            result.accept("");
+            result.accept("", "denied");
         } catch (RuntimeException unavailable) {
             stop();
-            result.accept(null);
+            result.accept(null, null);
         }
     }
 
-    private void finish(SpeechRecognizer turn, String text) {
+    static String error(int code) {
+        if (code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return null;
+        if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) return "denied";
+        return "unavailable";
+    }
+
+    private void finish(SpeechRecognizer turn, String text, String error) {
         if (turn != current) return;
         stop();
-        result.accept(text);
+        result.accept(text, error);
     }
 
     void stop() {

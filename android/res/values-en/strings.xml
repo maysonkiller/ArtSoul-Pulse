@@ -7,6 +7,7 @@
     <string name="voice_prompt">Command for Pulse</string>
     <string name="mic_denied">Allow microphone access in Pulse settings or use keyboard dictation.</string>
     <string name="mic_fallback">Use the microphone on your keyboard to dictate.</string>
+    <string name="settings_unavailable">Open Android Settings → Apps → Pulse → Permissions.</string>
     <string name="phone_fallback">Enter the number manually.</string>
     <string name="files_unavailable">Could not open the camera or file.</string>
     <string name="invalid_result">Could not read the result. Check the format and try again.</string>

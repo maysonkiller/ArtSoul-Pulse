@@ -1,19 +1,19 @@
 import AVFoundation
 import Speech
 
-/// A single, foreground-only utterance. JS owns the explicit session consent and
-/// optional conversation loop. Only the final text reaches JS. No local audio file.
+/// A single, foreground-only utterance. JS handles consent and optional repeat
+/// listening. Only final text or a short failure code reaches JS. No audio file.
 @MainActor
 final class VoiceInput {
     private enum Stage {
-        case idle, askSpeech, askMicrophone, awaitingPermission, authorized, listening, finishing
+        case idle, checking, awaitingPermission, listening, finishing
     }
 
     private var stage: Stage = .idle
     private var recognitionLocale = Locale(identifier: PulseLanguage.speechTag(nil))
     private var foreground = true
     private var id: UUID?
-    private var result: ((String) -> Void)?
+    private var result: ((String, VoiceTurn.Failure?) -> Void)?
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -23,14 +23,14 @@ final class VoiceInput {
     private var silence: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
 
-    func start(locale requested: String? = nil, completion: @escaping (String) -> Void) {
+    func start(locale requested: String? = nil, completion: @escaping (String, VoiceTurn.Failure?) -> Void) {
         cancel()
-        guard foreground else { completion(""); return }
+        guard foreground else { completion("", nil); return }
         if requested == "device" {
             // Do not accept a replacement device locale from the web layer.
             guard let selected = PulseLanguage.deviceSpeechLocale(
                 first: Locale.preferredLanguages.first, supported: SFSpeechRecognizer.supportedLocales()
-            ) else { completion(""); return }
+            ) else { completion("", .unavailable); return }
             recognitionLocale = selected
         } else {
             recognitionLocale = Locale(identifier: PulseLanguage.speechTag(requested))
@@ -38,7 +38,7 @@ final class VoiceInput {
         let token = UUID()
         id = token
         result = completion
-        stage = .askSpeech
+        stage = .checking
         scheduleTimeout(token, seconds: 40)
         proceed()
     }
@@ -63,33 +63,35 @@ final class VoiceInput {
     }
 
     private func proceed() {
-        guard foreground, let token = id else { return }
-        switch stage {
+        guard foreground, let token = id, stage == .checking else { return }
+        switch VoiceAccess.current.nextStep {
         case .askSpeech:
             stage = .awaitingPermission
             SFSpeechRecognizer.requestAuthorization { [weak self] status in
                 DispatchQueue.main.async {
-                    guard let self, self.id == token else { return }
-                    guard status == .authorized else { self.finish(""); return }
-                    self.stage = .askMicrophone
-                    self.proceed()
+                    self?.permissionResult(token, granted: status == .authorized,
+                                           failure: status == .denied ? .denied : .unavailable)
                 }
             }
         case .askMicrophone:
             stage = .awaitingPermission
             AVAudioApplication.requestRecordPermission { [weak self] granted in
                 DispatchQueue.main.async {
-                    guard let self, self.id == token else { return }
-                    guard granted else { self.finish(""); return }
-                    self.stage = .authorized
-                    self.proceed()
+                    self?.permissionResult(token, granted: granted, failure: .denied)
                 }
             }
-        case .authorized:
-            do { try record(token) } catch { finish("") }
-        default:
-            break
+        case .record:
+            do { try record(token) } catch { finish("", error: .unavailable) }
+        case .blocked(let error):
+            finish("", error: error)
         }
+    }
+
+    private func permissionResult(_ token: UUID, granted: Bool, failure: VoiceTurn.Failure) {
+        guard id == token, stage == .awaitingPermission else { return }
+        guard granted else { finish("", error: failure); return }
+        stage = .checking
+        proceed()
     }
 
     // Audio taps run on a realtime audio thread, never the main actor.
@@ -100,7 +102,7 @@ final class VoiceInput {
     private func record(_ token: UUID) throws {
         guard let speech = SFSpeechRecognizer(locale: recognitionLocale), speech.isAvailable,
               SFSpeechRecognizer.authorizationStatus() == .authorized,
-              AVAudioApplication.shared.recordPermission == .granted else { finish(""); return }
+              AVAudioApplication.shared.recordPermission == .granted else { finish("", error: .unavailable); return }
 
         let session = AVAudioSession.sharedInstance()
         let category = session.category
@@ -112,11 +114,11 @@ final class VoiceInput {
             try? session.setCategory(category, mode: mode, options: options)
         }
         try session.setActive(true)
-        guard session.isInputAvailable else { finish(""); return }
+        guard session.isInputAvailable else { finish("", error: .unavailable); return }
         let capture = AVAudioEngine()
         let input = capture.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard format.channelCount > 0, format.sampleRate > 0 else { finish(""); return }
+        guard format.channelCount > 0, format.sampleRate > 0 else { finish("", error: .unavailable); return }
 
         let stream = SFSpeechAudioBufferRecognitionRequest()
         stream.requiresOnDeviceRecognition = speech.supportsOnDeviceRecognition
@@ -195,7 +197,7 @@ final class VoiceInput {
         restoreAudio = nil
     }
 
-    private func finish(_ text: String) {
+    private func finish(_ text: String, error: VoiceTurn.Failure? = nil) {
         let deliver = result
         result = nil
         id = nil
@@ -210,6 +212,6 @@ final class VoiceInput {
         request = nil
         recognizer = nil
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        deliver?(foreground && phrase.utf8.count <= 4096 ? phrase : "")
+        deliver?(foreground && phrase.utf8.count <= 4096 ? phrase : "", error)
     }
 }

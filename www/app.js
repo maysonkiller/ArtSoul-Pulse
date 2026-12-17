@@ -5,6 +5,7 @@ import {createPlanModel,planStatus} from './plan.js'
 import {readerAllowed,labels,validate,interpret,href,uuid7,screenFor,guard} from './core.js'
 import {mountAlarm,anchorAlarm,alarmFromLink} from './alarm.js'
 import {mountCompanion} from './companion.js'
+import {mountDevice,mountInstall,setupLink,staticMode} from './device.js'
 import {createVoice} from './voice.js'
 import {icon as i,escape as e,wave} from './ui.js'
 import {access,openDB} from './vault.js'
@@ -14,6 +15,7 @@ const $=sel=>document.querySelector(sel)
 const main=$('main'),nav=$('nav'),header=$('header')
 const android=window.PulseAndroid
 const native=android||window.webkit?.messageHandlers?.pickPhone
+const queueEnabled=!native&&!staticMode
 document.documentElement.lang=lang
 nav.setAttribute('aria-label',tr('Разделы','Sections'))
 android?.setLanguage?.(lang)
@@ -167,9 +169,10 @@ function home(){
  btn('companion',i('companion')+'<span><strong>'+e(assistantName())+'</strong><small>'+tr('Поговорить','Let’s talk')+'</small></span>','feature')+
  btn('alarm',i('alarm')+tr('<span>Будильник<small>Время на сон</small></span>','<span>Alarm<small>Time to sleep</small></span>'),'feature')+
  '</div><div class="standby-row">'+btn('standby',i('mic')+tr('Слушать по имени','Listen for my wake name'),'quiet')+
- btn('prefs',i('sliders')+tr('Настроить','Settings'),'quiet')+'</div><div class="section"><h2>'+tr('Действия','Actions')+'</h2>'+btn('help',i('help')+tr(' Примеры',' Examples'),'quiet')+'</div>'+
+ btn('prefs',i('sliders')+tr('Настроить','Settings'),'quiet')+'</div>'+setupLink()+'<div class="section"><h2>'+tr('Действия','Actions')+'</h2>'+btn('help',i('help')+tr(' Примеры',' Examples'),'quiet')+'</div>'+
  '<div class="grid">'+actions.map(k=>btn(k,badge(k)+(compact[k]||labels[k]),'action')).join('')+'</div>'+
- (vault.guest?tr('<p class="fine">Демо без сохранения. Для связи с чатом откройте «Из ChatGPT».</p>','<p class="fine">Demo mode. Nothing is saved. Open ChatGPT to connect.</p>'):''))
+ (vault.guest&&!staticMode?tr('<p class="fine">Демо без сохранения. Для связи с чатом откройте «Из ChatGPT».</p>','<p class="fine">Demo mode. Nothing is saved. Open ChatGPT to connect.</p>'):''))
+ linkSetup()
  if(pending){$('#command').value=pending;pending=''}
  for(const kind of actions)on(kind,()=>route(kind,$('#command').value))
  on('alarm',()=>route('alarm',$('#command').value))
@@ -180,9 +183,12 @@ function home(){
  }
  on('standby',startStandby);on('prefs',settings);on('help',examples);on('speak',dictate);summary()
 }
+function linkSetup(){
+ on('device',()=>route('device'));on('install',()=>route('install'))
+}
 function examples(){
- const list=isEN?['Let’s talk','Set an alarm for 7 AM','Wake me up in eight hours','Open YouTube Music','Find jazz on YouTube','Open photos','Show videos','Open camera','Open audio','Next track','Volume up','Scroll down','Go back','Call mom','Open phone','Open SMS','Open email','Post on X: First test','Note: Listen to a new album','Open website example.org','Read article Paris','Open form','Open Telegram','Find jazz on Apple Music','Open podcasts','Search Wikipedia for Warsaw','Directions to Prague','Weather in London','Translate good morning to English','Open history','Open inbox','Open settings']:
- ['Давай поговорим','Разбуди меня в семь утра','Будильник через восемь часов','Открой YouTube Music','Найди джаз на YouTube','Открой фотографии','Покажи видео','Включи камеру','Открой аудио','Следующий трек','Громче','Прокрути вниз','Назад','Позвони маме','Открой телефон','Напиши СМС','Открой почту','Пост в X: Первый тест Pulse','Заметка: послушать новый альбом','Открой сайт example.org','Читай статью Париж','Открой заявление','Открой Telegram','Найди джаз в Apple Music','Найди подкасты','Найди в Википедии Самарканд','Проложи маршрут до Варшавы','Погода в Варшаве','Переведи на английский доброе утро','Открой журнал','Открой входящие','Открой настройки']
+ const list=isEN?['Check my phone','How to install Pulse','Let’s talk','Set an alarm for 7 AM','Wake me up in eight hours','Open YouTube Music','Find jazz on YouTube','Open photos','Show videos','Open camera','Open audio','Next track','Volume up','Scroll down','Go back','Call mom','Open phone','Open SMS','Open email','Post on X: First test','Note: Listen to a new album','Open website example.org','Read article Paris','Open form','Open Telegram','Find jazz on Apple Music','Open podcasts','Search Wikipedia for Warsaw','Directions to Prague','Weather in London','Translate good morning to English','Open history','Open inbox','Open settings']:
+ ['Проверь телефон','Как установить Пульс','Давай поговорим','Разбуди меня в семь утра','Будильник через восемь часов','Открой YouTube Music','Найди джаз на YouTube','Открой фотографии','Покажи видео','Включи камеру','Открой аудио','Следующий трек','Громче','Прокрути вниз','Назад','Позвони маме','Открой телефон','Напиши СМС','Открой почту','Пост в X: Первый тест Pulse','Заметка: послушать новый альбом','Открой сайт example.org','Читай статью Париж','Открой заявление','Открой Telegram','Найди джаз в Apple Music','Найди подкасты','Найди в Википедии Самарканд','Проложи маршрут до Варшавы','Погода в Варшаве','Переведи на английский доброе утро','Открой журнал','Открой входящие','Открой настройки']
  render(back()+'<h1>'+tr('Голосовые команды','Voice commands')+'</h1><p>'+tr('Выберите пример или продиктуйте команду. В режиме ожидания начните с имени «','Pick an example or dictate a command. In standby, start with “')+e(assistantName())+tr('». Подтверждения и системные разрешения остаются за вами.','”. Approve actions and system permissions yourself.')+'</p>'+
  list.map((x,j)=>btn('sample'+j,e(x))).join('')+
  tr('<p class="fine">Речь может обрабатываться сервисом диктовки. Не произносите секреты.</p>','<p class="fine">A speech provider may process your voice. Never dictate secrets.</p>'))
@@ -238,6 +244,8 @@ function execute(text,fromVoice=false){
   if(/^(?:останови ожидание|выключи микрофон|stop listening|stop standby)$/.test(cmd))return standby.stop()
   if(/^(?:слушай по имени|включи ожидание|hands[ -]?free mode|start standby)$/.test(cmd))return startStandby()
   if(/^(?:назад|вернись назад|вернись|go back|back)$/.test(cmd))return home()
+  if(/^(?:(?:открой |покажи )?(?:возможности телефона|разрешения|доступы|проверка телефона)|проверь (?:телефон|звук|микрофон|звонки|разрешения)|что (?:ты )?умеешь|(?:open )?(?:permissions|device check)|check (?:my )?(?:phone|microphone|sound|calls|permissions))$/.test(cmd))return route('device')
+  if(/^(?:как установить(?: пульс| pulse)?|установка(?: пульса)?|how to install(?: pulse)?|install pulse)$/.test(cmd))return route('install')
   const immediate=quick(raw)
   if(immediate)return respond(immediate,false)
   if(section==='alarm'&&/^(?:передай (?:будильник )?в часы|установи в (?:айфоне|ios)|поставь в (?:айфоне|ios)|установи будильник|set ios alarm|покажи подтверждение|сколько (?:мне )?(?:осталось )?(?:спать|времени|до будильника|времени до будильника)|how (?:long can i sleep|much (?:time|sleep) (?:is left|do i have))|time left|send (?:it |alarm )?to (?:the )?clock(?: app)?|show confirmation)$/.test(cmd)){
@@ -314,6 +322,20 @@ async function dictate(){
  }
 }
 function route(kind,value='',fromVoice=false){
+ if(kind==='device'||kind==='install'){
+  render(back()+'<div id="device-root"></div>','shield')
+  const go=to=>{
+   if(to==='plan'){settings();$('#planPanel')?.scrollIntoView?.({block:'center'});return}
+   if(to==='inbox')return inbox()
+   if(to==='media'){
+    render(back()+'<h1>'+tr('Фото и видео','Photos and videos')+'</h1>'+btn('show-photo',i('photo')+labels.photo)+btn('show-video',i('video')+labels.video))
+    on('show-photo',()=>route('photo'));on('show-video',()=>route('video'));return
+   }
+   route(to)
+  }
+  cleanup=kind==='device'?mountDevice($('#device-root'),{go,voice,listen,notify}):mountInstall($('#device-root'),go)
+  return
+ }
  if(kind==='companion'){
   render('','companion')
   const remote=planOptIn&&planStatus()?.signedIn?createPlanModel():undefined
@@ -331,7 +353,7 @@ function route(kind,value='',fromVoice=false){
  if(kind==='contact'&&value.length>60)value=''
  if(media.includes(kind)){
   render('')
-  cleanup=mountMedia(main,kind,{notify,back:home,sendImage:native?undefined:sendImage})
+  cleanup=mountMedia(main,kind,{notify,back:home,sendImage:queueEnabled?sendImage:undefined})
   if(['audio','video'].includes(kind)){
    main.insertAdjacentHTML('beforeend',btn('mediaStandby',i('mic')+tr(' Слушать по имени',' Listen for my wake name'),'quiet'))
    on('mediaStandby',startStandby)
@@ -499,7 +521,7 @@ window.addEventListener('pulse-plan',ev=>{
  if(vault)displayPlan(ev.detail)
 })
 function settings(){
- render('<h1>'+tr('Настройки','Settings')+'</h1>'+
+ render('<h1>'+tr('Настройки','Settings')+'</h1>'+setupLink()+
  '<form class="prefs" id="assistantPrefs"><label for="assistantName">'+tr('Имя помощника','Assistant name')+'</label>'+
  '<input id="assistantName" maxlength="24" autocomplete="off" placeholder="'+defaultName+'">'+
  '<label for="language">'+tr('Язык интерфейса и голоса','App and voice language')+'</label>'+
@@ -530,9 +552,10 @@ function settings(){
  '<details><summary>'+tr('Что хранится','What is stored')+'</summary><p>'+
  tr('Фраза и PIN защищают журнал. Восстановления нет. При удалении данных журнал стирается. Системный выбор файла может сохранить экран до минуты. Используйте блокировку телефона.',
  'Your passphrase and PIN protect local history. There is no recovery. Clearing app data removes history. A file picker may preserve this screen for one minute. Use device lock.')+'</p>'+
- (native?'':'<p>'+tr('Аккаунт ChatGPT защищает очередь отдельно. Задачи доступны 30 минут. При принятии или отклонении текст удаляется. Снимок доступен до 10 минут. Просроченные данные очищаются при следующем действии.',
+ (!queueEnabled?'':'<p>'+tr('Аккаунт ChatGPT защищает очередь отдельно. Задачи доступны 30 минут. При принятии или отклонении текст удаляется. Снимок доступен до 10 минут. Просроченные данные очищаются при следующем действии.',
  'Your ChatGPT account protects the queue separately. Tasks expire after 30 minutes. Receiving or dismissing a task deletes its text. Image access expires after 10 minutes. Expired data is cleared on later activity.')+'</p>')+
- '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.5</p>','shield')
+ '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.6</p>','shield')
+ linkSetup()
  $('#language').value=preference
  $('#assistantName').value=assistantName()===defaultName?'':assistantName()
  $('#assistantPrefs').onsubmit=event=>{
@@ -570,12 +593,13 @@ function say(text){
  if(speakEnabled)return voiceReply=voice.speak(text)
 }
 async function api(name,data){
+ if(!queueEnabled)throw Error(tr('Очередь недоступна.','No online inbox.'))
  const res=await fetch('./api/'+name,data?{method:'POST',headers:{'Content-Type':'application/json','X-Pulse':'1'},body:JSON.stringify(data)}:{cache:'no-store'})
  if(!res.ok||!res.headers.get('content-type')?.includes('json'))throw Error(res.status===409?tr('Эта задача уже принята или устарела.','This task has already been received or has expired.'):tr('Проверьте вход через ChatGPT и соединение.','Check your ChatGPT sign-in and connection.'))
  return res.json()
 }
 async function poll(){
- if(!vault||vault.guest||native||document.hidden)return
+ if(!vault||vault.guest||!queueEnabled||document.hidden)return
  const seq=++pollId,stamp=epoch
  try{
   const result=await api('inbox')
@@ -598,10 +622,22 @@ function summary(){
  on('revoke',revoke)
 }
 function inbox(){
+ if(!queueEnabled){
+  const signIn=!!window.PulseChatPlan
+  render('<h1>ChatGPT</h1>'+
+    (signIn?'<p>'+tr('Подключите свой аккаунт в Pulse Connected. История чатов и ваша Точка остаются в ChatGPT.','Link your account in Pulse Connected. Previous conversations and your Dot stay in ChatGPT.')+'</p>'+
+      btn('connect-account',tr('Настроить вход через ChatGPT','Set up ChatGPT sign-in'),'primary'):'')+
+    '<h2>'+tr('Передать команду','Send a command')+'</h2><p>'+
+    (android?tr('Выделите команду в чате и нажмите «Поделиться» → Pulse. Можно и просто вставить текст на главном экране.','Select the command in chat and choose Share → Pulse. Or paste it on the home screen.'):
+      tr('Скопируйте команду из чата, вставьте её в поле на главном экране и нажмите «Готово».','Copy a command from chat, paste it into the home screen and tap Go.'))+
+    '</p>'+btn('paste-command',i('copy')+tr(' Ввести команду',' Enter a command'))+
+    '<p class="fine">'+tr('Очередь задач из ChatGPT доступна в личной веб-версии Pulse. Доступ к устройству остаётся под вашим контролем.','The ChatGPT inbox is available in your personal web edition of Pulse. You control access on your device.')+'</p>','inbox')
+  on('connect-account',()=>{settings();$('#planPanel')?.scrollIntoView?.({block:'center'})})
+  on('paste-command',()=>{home();$('#command')?.focus()})
+  return
+ }
  render(tr('<h1>Из ChatGPT</h1>','<h1>ChatGPT</h1>')+
- (android?tr('<p>Выделите команду в чате и нажмите «Поделиться» → ArtSoul Pulse или вставьте её на главной. Перед выполнением проверьте текст. Облачная очередь доступна в веб-версии.</p>','<p>Select a command in chat and use Share → ArtSoul Pulse, or paste it on the home screen. Check the text first. The web version offers a cloud queue.</p>'):
- native?tr('<p>Эта локальная сборка принимает текст через «Быстрые команды» и Siri. Для облачной очереди откройте веб-версию.</p>','<p>This build accepts text from Shortcuts and Siri. Open the web version for the cloud queue.</p>'):
- vault.guest?tr('<p>Войдите под тем же аккаунтом ChatGPT и задайте локальную фразу и PIN для этого браузера.</p>','<p>Use the same ChatGPT account and set up a local passphrase and PIN for this browser.</p>')+btn('protect',tr('Включить защиту','Enable protection'),'primary'):
+ (vault.guest?tr('<p>Войдите под тем же аккаунтом ChatGPT и задайте локальную фразу и PIN для этого браузера.</p>','<p>Use the same ChatGPT account and set up a local passphrase and PIN for this browser.</p>')+btn('protect',tr('Включить защиту','Enable protection'),'primary'):
  '<div id="queue"></div>'+btn('refresh',tr('Обновить','Refresh')))+
  tr('<h2>Как передать команду</h2><p>В чате подключите ArtSoul Pulse, если он доступен. Попросите использовать инструмент pulse_prepare.</p><div class="card">Через ArtSoul Pulse найди джаз в YouTube Music. Передай задачу на мой телефон.</div>','<h2>Send a command</h2><p>Connect ArtSoul Pulse in your chat if available. Ask it to use pulse_prepare.</p><div class="card">Use ArtSoul Pulse to find jazz on YouTube Music. Send the task to my phone.</div>')+
  btn('example',i('copy')+tr(' Скопировать просьбу',' Copy request'))+
@@ -659,6 +695,7 @@ function launch(){
  if(!native && key){
   try{history.replaceState(null,'',current.pathname)}catch{}
  }
+ if(key==='device'||key==='install')return route(key)
  if(key==='inbox')return inbox()
  if(key==='voice')return examples()
  if(key==='settings')return settings()

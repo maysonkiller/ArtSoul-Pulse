@@ -10,7 +10,8 @@ final class BundleTests: XCTestCase {
         config.setURLSchemeHandler(Assets(), forURLScheme: Assets.scheme)
         config.websiteDataStore = .nonPersistent()
         let delegate = PageLoad()
-        for name in ["pickPhone", "pulseListen", "pulseStopListening", "pulseSetAlarm", "pulseShowAlarms"] {
+        for name in ["pickPhone", "pulseListen", "pulseStopListening", "pulseSetAlarm", "pulseShowAlarms",
+                     "pulseCapabilities", "pulseSettings"] {
             config.userContentController.add(delegate, name: name)
         }
         let browser = WKWebView(frame: .zero, configuration: config)
@@ -70,7 +71,10 @@ final class BundleTests: XCTestCase {
         let input = VoiceInput()
         var delivered: [String] = []
         input.resignActive()
-        input.start { delivered.append($0) }
+        input.start { text, error in
+            XCTAssertNil(error)
+            delivered.append(text)
+        }
         XCTAssertEqual(delivered, [""])
         input.becameActive()
         input.cancel()

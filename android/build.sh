@@ -21,17 +21,34 @@ for file in "$here"/*.java; do
     sources+=("$file")
 done
 manifest="$build/AndroidManifest.xml"
+# The Java namespace remains unchanged. Signed releases install alongside the
+# 0.5 previews, whose one-time signing keys cannot authenticate an update.
+id=app.artsoul.pulse.preview
+label="ArtSoul Pulse"
 if [[ "$variant" == connected ]]; then
-    # Keep a distinct installation, data directory and camera authority.
-    sed -e 's/package="app.artsoul.pulse.preview"/package="app.artsoul.pulse.connected"/' \
-        -e 's/android:name="\./android:name="app.artsoul.pulse.preview./g' \
-        -e 's/preview.capture/connected.capture/' \
-        -e 's/label="ArtSoul Pulse"/label="Pulse Connected"/' \
-        -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.INTERNET" />' \
+    id=app.artsoul.pulse.connected
+    label="Pulse Connected"
+fi
+if [[ -n "${PULSE_KEYSTORE:-}" ]]; then
+    : "${PULSE_PASSWORD:?set PULSE_PASSWORD for the private signing key}"
+    version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$here/AndroidManifest.xml")
+    if [[ "$variant" == connected ]]; then
+        id=app.artsoul.pulse.online
+        label="Pulse Connected $version"
+    else
+        id=app.artsoul.pulse.offline
+        label="Pulse Offline $version"
+    fi
+fi
+sed -e "s/package=\"app\.artsoul\.pulse\.preview\"/package=\"$id\"/" \
+    -e 's/android:name="\./android:name="app.artsoul.pulse.preview./g' \
+    -e "s/app\.artsoul\.pulse\.preview\.capture/$id.capture/" \
+    -e "s/label=\"ArtSoul Pulse\"/label=\"$label\"/" \
+    "$here/AndroidManifest.xml" > "$manifest"
+if [[ "$variant" == connected ]]; then
+    sed -i -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.INTERNET" />' \
         -e '/<provider/i\        <activity android:name="app.artsoul.pulse.preview.VoiceReaderActivity" android:process=":reader" android:exported="false" android:excludeFromRecents="true" />' \
-        "$here/AndroidManifest.xml" > "$manifest"
-else
-    cp "$here/AndroidManifest.xml" "$manifest"
+        "$manifest"
 fi
 cp "$www/icon-512.png" "$build/res/drawable-nodpi/pulse.png"
 test -f "$www/index.html"

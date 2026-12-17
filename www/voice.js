@@ -3,6 +3,15 @@ import {deviceVoice,speechTag} from './phrases.js'
 import {locale,t} from './locale.js'
 // A single owner for speech input and output. A closed screen cannot receive
 // a late result. Recognition may use the system provider's online service.
+// This switch only skips Pulse's own dialog. It cannot grant an OS permission.
+const consentKey='pulse-dictation-v1'
+export function rememberChoice(host=window){
+  try{return host.localStorage?.getItem(consentKey)==='allow'}catch{return false}
+}
+export function rememberDictation(enabled,host=window){
+  if(enabled)host.localStorage.setItem(consentKey,'allow')
+  else host.localStorage.removeItem(consentKey)
+}
 export function createVoice(host = window) {
   let cancel, asked = false, serial = 0
   const stopVoice = () => cancel?.()
@@ -19,7 +28,7 @@ export function createVoice(host = window) {
     })
     const Voice = host.SpeechRecognition || host.webkitSpeechRecognition
     if (!android?.listen && !Voice) return Promise.reject(Error(fallback))
-    if (!asked && !authorized && !globalThis.confirm(t('Сервис распознавания может обрабатывать голос вне телефона. Не диктуйте секреты. Разрешить диктовку до блокировки Pulse?','Your speech provider may process audio outside this phone. Do not speak secrets. Allow dictation until Pulse locks?'))) return Promise.resolve('')
+    if (!asked && !authorized && !rememberChoice(host) && !globalThis.confirm(t('Сервис распознавания может обрабатывать голос вне телефона. Не диктуйте секреты. Разрешить диктовку до блокировки Pulse?','Your speech provider may process audio outside this phone. Do not speak secrets. Allow dictation until Pulse locks?'))) return Promise.resolve('')
     asked = true
     return new Promise((resolve, reject) => {
       let rec, timer, done = false
@@ -39,7 +48,10 @@ export function createVoice(host = window) {
       }
       const onVoice = ev => {
         if(android?.listenTurn){
-          if(ev.detail?.id===id)finish(ev.detail.text)
+          if(ev.detail?.id!==id)return
+          if(ev.detail.error==='denied')finish('',t('Проверьте доступ к микрофону и распознаванию речи в настройках.','Check microphone and speech permissions in Settings.'))
+          else if(ev.detail.error==='unavailable')finish('',fallback)
+          else finish(ev.detail.text)
         }else if(typeof ev.detail==='string')finish(ev.detail)
       }
       cancel = () => finish('', null, true)

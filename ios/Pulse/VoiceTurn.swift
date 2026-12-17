@@ -3,6 +3,8 @@ import Foundation
 
 /// IDs correlate JS promises only. They are never credentials or authorization.
 struct VoiceTurn: Equatable {
+    enum Failure: String { case denied, unavailable }
+
     enum ID: Equatable {
         case string(String)
         case integer(Int64)
@@ -46,9 +48,12 @@ struct VoiceTurn: Equatable {
     }
 
     /// Retain the old string reply only for callers using the original API.
-    func detail(_ text: String) -> Any {
-        guard let id else { return text }
-        return ["id": id.wireValue, "text": text] as [String: Any]
+    func detail(_ text: String, error: Failure? = nil) -> Any {
+        let phrase = error == nil ? text : ""
+        guard let id else { return phrase }
+        var fields: [String: Any] = ["id": id.wireValue, "text": phrase]
+        if let error { fields["error"] = error.rawValue }
+        return fields
     }
 
     func acceptsStop(_ body: Any) -> Bool {

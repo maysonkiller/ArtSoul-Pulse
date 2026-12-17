@@ -1,9 +1,19 @@
-# ArtSoul Pulse 0.5 for Android
+# ArtSoul Pulse 0.6 for Android
 
 These test builds require Android 11 or later, a current Android System WebView and a device screen lock. Check the APK checksum and use fictional test data first.
 
-- **ArtSoul Pulse** (`app.artsoul.pulse.preview`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
-- **Pulse Connected** (`app.artsoul.pulse.connected`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
+- **Pulse Offline 0.6** (`app.artsoul.pulse.offline`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
+- **Pulse Connected 0.6** (`app.artsoul.pulse.online`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
+
+The signed 0.6 apps can coexist with 0.5. Your previous journal, preferences and permissions stay with the earlier installation. Uninstalling the old version erases its local data.
+
+## Device check
+
+Open **Device check** in Pulse. **Refresh** checks microphone permission and looks for Android speech recognition, a dialer, a phone number picker and a Clock app. The check does not record sound, request permissions, read contacts or place calls. A detected app cannot guarantee carrier service, recognition in your language or an actual alarm.
+
+- Tap **Microphone** and say “Testing”. Pulse will not run the test phrase as a command. Android reuses an existing microphone grant while it remains valid. A denial stops standby. Tap again to retry if Android allows another prompt.
+- **Manage app permissions** opens the installed app’s Android settings. Open **Permissions → Microphone**. When you return to Pulse, verify your identity and open **Device check** again.
+- **Remember dictation consent** skips the Pulse speech provider warning. System permissions, owner verification and separate background consent still apply.
 
 ## Background playback controls
 
@@ -24,6 +34,8 @@ Say “Wake me up at 7 AM” or use the alarm screen. Check the date, local time
 
 ## Build and verification
 
-Follow the commands in [the build guide](README.md#сборка). Set `CONNECTED=1` only for the connected variant. By default each build generates and discards a temporary test signing key. A differently signed build cannot replace your installation. Uninstalling erases the app journal. For private repeat builds, use your own PKCS12 keystore with alias `pulse` and provide `PULSE_KEYSTORE` and `PULSE_PASSWORD` through a secure build environment.
+Follow the commands in [the build guide](README.md#сборка). Set `CONNECTED=1` only for the connected variant. With no `PULSE_KEYSTORE`, each build generates and discards a test signing key and uses the old 0.5 IDs `app.artsoul.pulse.preview` and `app.artsoul.pulse.connected`. Android rejects updates with different signatures.
+
+For the stable IDs above, use your own external PKCS12 keystore with alias `pulse` and supply `PULSE_KEYSTORE` and `PULSE_PASSWORD` through a secure build environment. Keep the key and password outside the project, with a protected backup. For updates, reuse the application ID and key, increase `android:versionCode` and compare the SHA-256 signing certificate fingerprint. Run `bash android/tests/check.sh` for the microphone and speech error tests.
 
 The tests cover parsing, clock transitions, APK permissions, variant isolation and packaged UI behavior with mock Android events. On hardware, also check permission denial, microphone stop, timeout, screen lock, language support, app launch review, media response and an actual alarm.

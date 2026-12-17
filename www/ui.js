@@ -1,4 +1,8 @@
 const icons={
+ device:'M8 2h8q3 0 3 3v14q0 3-3 3H8q-3 0-3-3V5q0-3 3-3M10 18h4M10 5h4',
+ add:'M4 4h16v16H4zM8 12h8M12 8v8',
+ refresh:'M20 6v5h-5M4 18v-5h5M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4',
+ share:'M8 9H4v13h16V9h-4M12 15V2M8 6l4-4 4 4',
  sliders:"M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
  alarm:'M20 13a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 9v4l3 2M2 6l4-4M18 2l4 4M7 19l-2 3M17 19l2 3',
  companion:'M2 13v-2m4 6V7m4 13V4m4 12V8m4 10V6m4 7v-2',

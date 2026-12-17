@@ -19,25 +19,39 @@ base = {"android.permission." + name for name in [
 
 def verify(apk, connected):
     output = subprocess.check_output([aapt, "dump", "permissions", apk], text=True)
-    identity = "app.artsoul.pulse.connected" if connected else "app.artsoul.pulse.preview"
-    assert "package: " + identity in output, output
+    identity = re.search(r"^package: (\S+)", output, re.MULTILINE).group(1)
+    test_id = "app.artsoul.pulse.connected" if connected else "app.artsoul.pulse.preview"
+    release_id = "app.artsoul.pulse.online" if connected else "app.artsoul.pulse.offline"
+    assert identity in {test_id, release_id}, output
+    metadata = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
+    assert "versionCode='6' versionName='0.6'" in metadata, metadata
+    assert "launchable-activity: name='app.artsoul.pulse.preview.MainActivity'" in metadata, metadata
+    if identity == release_id:
+        label = "Pulse Connected 0.6" if connected else "Pulse Offline 0.6"
+        assert f"application-label:'{label}'" in metadata, metadata
     expected = base | ({"android.permission.INTERNET"} if connected else set())
     assert set(re.findall(r"uses-permission: name='([^']+)'", output)) == expected, output
     manifest = subprocess.check_output([aapt, "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
     assert identity + ".capture" in manifest
-    assert "MediaListeningService" in manifest and "android:foregroundServiceType" in manifest
-    assert "StopListeningReceiver" in manifest and "android:stopWithTask" in manifest
-    assert ("VoiceReaderActivity" in manifest) == connected
+    for component in ("MediaListeningService", "StopListeningReceiver", "CaptureProvider"):
+        assert "app.artsoul.pulse.preview." + component in manifest
+    assert "android:foregroundServiceType" in manifest and "android:stopWithTask" in manifest
+    assert ("app.artsoul.pulse.preview.VoiceReaderActivity" in manifest) == connected
+    for action in ("android.intent.action.DIAL", "android.intent.action.PICK",
+                   "android.speech.action.RECOGNIZE_SPEECH", "android.intent.action.SET_ALARM"):
+        assert action in manifest
     assert "BOOT_COMPLETED" not in manifest
     with zipfile.ZipFile(apk) as bundle:
         dex = bundle.read("classes.dex")
         for feature in ["PulseAndroid", "createOnDeviceSpeechRecognizer", "dispatchMediaKeyEvent",
-                        "startBackground", "stopBackground", "openMusic", "openApp", "deviceLocale"]:
+                        "startBackground", "stopBackground", "openMusic", "openApp", "deviceLocale",
+                        "capabilities", "openSettings", "android.settings.APPLICATION_DETAILS_SETTINGS"]:
             assert feature.encode() in dex, feature
         for feature in ["PulseChatPlan", "ChatPlanBridge", "VoiceReaderActivity", "PulseReader"]:
             assert (feature.encode() in dex) == connected, feature
         assert not any(name.lower().endswith((".gguf", ".pem", ".key", ".jks", ".p12")) for name in bundle.namelist())
     print("PASS", identity, "permissions, DEX bridge isolation and service manifest")
+    return identity == release_id
 
 
 def strings(path):
@@ -47,6 +61,7 @@ def strings(path):
 
 if __name__ == "__main__":
     assert strings("values") == strings("values-en")
-    verify(sys.argv[1], False)
+    release = verify(sys.argv[1], False)
     if len(sys.argv) > 2:
-        verify(sys.argv[2], True)
+        connected_release = verify(sys.argv[2], True)
+        assert release == connected_release, "Mixed preview and release IDs"

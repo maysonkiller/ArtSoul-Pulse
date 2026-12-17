@@ -2,9 +2,9 @@ package app.artsoul.pulse.preview;
 
 import android.app.Activity;
 import android.Manifest;
-import android.content.pm.PackageManager;
 import android.app.AlertDialog;
 import android.provider.AlarmClock;
+import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -44,6 +44,7 @@ import java.util.Collections;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.json.JSONObject;
+import app.artsoul.pulse.preview.DeviceCapabilities.Microphone;
 
 /** Only local packaged files load in this WebView, in either build variant. */
 public final class MainActivity extends Activity {
@@ -78,7 +79,7 @@ public final class MainActivity extends Activity {
     private Dictation dictation;
     private OptionalConnections connections;
     private MediaListeningService.Session backgroundRequest;
-    private boolean askedForMicrophone;
+    private DeviceCapabilities device;
     private volatile Request current;
     private int sequence, pendingCode;
     private boolean returned;
@@ -92,6 +93,7 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         language = NativeLanguage.read(this);
+        device = new DeviceCapabilities(this);
         MediaListeningService.available(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         if (Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
@@ -124,10 +126,11 @@ public final class MainActivity extends Activity {
         speech = new SpeechOutput(this, (id, ok) -> {
             if (active()) event("pulse-spoken", "{id:" + JSONObject.quote(id) + ",ok:" + ok + "}");
         });
-        microphone = new SpeechInput(this, text -> {
+        microphone = new SpeechInput(this, (text, error) -> {
             if (dictation == null || !mayAct()) { dictation = null; return; }
-            if (text == null) begin(Request.VOICE, SpeechInput.request(dictation.language));
-            else finishDictation(text);
+            if (text == null && micPermission()) begin(Request.VOICE, SpeechInput.request(dictation.language));
+            else if (text == null) finishDictation("", "denied");
+            else finishDictation(text, error);
         });
         web.addJavascriptInterface(new PhoneBridge(), "PulseAndroid");
         connections = new OptionalConnections(this, web, this::active);
@@ -162,6 +165,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        device.onResume();
         MediaListeningService.available(this);
         MediaListeningService.observer = state -> {
             if (active() && ready) event("pulse-background", state);
@@ -267,6 +271,20 @@ public final class MainActivity extends Activity {
             return NativeLanguage.deviceLocale(MainActivity.this);
         }
 
+        @JavascriptInterface public String capabilities() {
+            return mayAct() ? device.snapshot() : "{}";
+        }
+
+        @JavascriptInterface public void openSettings() {
+            runOnUiThread(() -> {
+                if (!mayAct()) return;
+                Intent settings = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", getPackageName(), null));
+                try { startActivity(settings); }
+                catch (RuntimeException missing) { toast(language.text(R.string.settings_unavailable)); }
+            });
+        }
+
         @JavascriptInterface public void setLanguage(String code) {
             runOnUiThread(() -> {
                 if (!active() || language.code.equals(code) || !("ru".equals(code) || "en".equals(code))) return;
@@ -304,8 +322,7 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void pickPhone() {
-            runOnUiThread(() -> begin(Request.PHONE, new Intent(Intent.ACTION_PICK,
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI)));
+            runOnUiThread(() -> begin(Request.PHONE, DeviceCapabilities.phonePicker()));
         }
 
         @JavascriptInterface public void listen() {
@@ -364,27 +381,32 @@ public final class MainActivity extends Activity {
         // Keep this turn's locale through both the permission prompt and a service fallback.
         NativeLanguage turn = deviceLocale ? language.forDeviceDictation(this) : language;
         dictation = new Dictation(turn, id);
-        if (!microphone.available()) {
+        Microphone access = device.microphone();
+        if (access == Microphone.MISSING || access == Microphone.UNKNOWN) {
+            finishDictation("", "unavailable");
+        } else if (access == Microphone.BLOCKED) {
+            finishDictation("", "denied");
+        } else if (!microphone.available() && access != Microphone.RETRY) {
+            // A system dictation activity can use its own microphone grant.
+            // Never launch it as a way around a refusal in Pulse.
             begin(Request.VOICE, SpeechInput.request(turn));
-        } else if (micPermission()) {
+        } else if (access == Microphone.GRANTED) {
             microphone.start(turn);
-        } else if (!askedForMicrophone) {
-            askedForMicrophone = true;
+        } else if (access.canAsk()) {
             begin(Request.PERMISSION, null);
-        } else {
-            toast(language.text(R.string.mic_denied));
-            finishDictation("");
         }
     }
 
-    private void finishDictation(String text) {
+    private void finishDictation(String text, String error) {
         Dictation turn = dictation;
         dictation = null;
         if (turn == null || !mayAct()) return;
         // Encode identity before enqueueing script execution. A later turn may
         // have started by the time the WebView receives this result.
         String detail = JSONObject.quote(text);
-        if (turn.id != null) detail = "{id:" + JSONObject.quote(turn.id) + ",text:" + detail + "}";
+        if (turn.id != null) detail = "{id:" + JSONObject.quote(turn.id) + ",text:" + detail
+            + (error == null ? "" : ",error:" + JSONObject.quote(error)) + "}";
+        else if (error != null) toast(language.text("denied".equals(error) ? R.string.mic_denied : R.string.mic_fallback));
         event("pulse-voice", detail);
     }
 
@@ -405,8 +427,13 @@ public final class MainActivity extends Activity {
             toast(language.text(R.string.background_invalid));
             return;
         }
-        if (!micPermission() || (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)) {
+        Microphone access = device.microphone();
+        if (access != Microphone.GRANTED && !access.canAsk()) {
+            MediaListeningService.stop("microphone");
+            toast(language.text(R.string.mic_denied));
+            return;
+        }
+        if (access.canAsk() || needsNotifications()) {
             backgroundRequest = request;
             begin(Request.BACKGROUND_PERMISSION, null);
         } else reviewBackground(request);
@@ -563,10 +590,11 @@ public final class MainActivity extends Activity {
         }, 60000);
         try {
             if (kind == Request.BACKGROUND_PERMISSION) {
-                String[] permissions = Build.VERSION.SDK_INT >= 33
-                    ? new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS}
-                    : new String[]{Manifest.permission.RECORD_AUDIO};
-                requestPermissions(permissions, request);
+                java.util.ArrayList<String> missing = new java.util.ArrayList<>();
+                if (!micPermission()) missing.add(Manifest.permission.RECORD_AUDIO);
+                if (needsNotifications()) missing.add(Manifest.permission.POST_NOTIFICATIONS);
+                if (missing.isEmpty()) clearPending(true);
+                else requestPermissions(missing.toArray(new String[0]), request);
             } else if (kind == Request.PERMISSION) requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, request);
             else startActivityForResult(intent, request);
         } catch (RuntimeException unavailable) {
@@ -576,13 +604,20 @@ public final class MainActivity extends Activity {
                 toast(language.text(R.string.background_unready));
                 return;
             }
+            if (kind == Request.VOICE || kind == Request.PERMISSION) {
+                clearPending(true, "unavailable");
+                return;
+            }
             clearPending(true);
-            toast(kind == Request.VOICE || kind == Request.PERMISSION ? language.text(R.string.mic_fallback)
-                : kind == Request.PHONE ? language.text(R.string.phone_fallback) : language.text(R.string.files_unavailable));
+            toast(kind == Request.PHONE ? language.text(R.string.phone_fallback) : language.text(R.string.files_unavailable));
         }
     }
 
     private void clearPending(boolean deliver) {
+        clearPending(deliver, null);
+    }
+
+    private void clearPending(boolean deliver, String voiceError) {
         Request kind = current;
         SelectedFiles selection = files;
         String text = answer;
@@ -602,13 +637,13 @@ public final class MainActivity extends Activity {
                 dictation = null;
                 return;
             }
-            if (micPermission()) microphone.start(dictation.language);
-            else {
-                finishDictation("");
-                toast(language.text(R.string.mic_denied));
-            }
+            if (voiceError != null) finishDictation("", voiceError);
+            else if (!micPermission()) finishDictation("", "denied");
+            else if (microphone.available()) microphone.start(dictation.language);
+            else begin(Request.VOICE, SpeechInput.request(dictation.language));
         } else if (kind == Request.VOICE) {
-            if (deliver) finishDictation(text);
+            // Closing the system recognizer must also stop the standby loop.
+            if (deliver) finishDictation(text, text.isEmpty() ? "unavailable" : voiceError);
             else dictation = null;
         } else if (deliver && active() && kind == Request.PHONE) {
             event("gala-phone", JSONObject.quote(text));
@@ -616,12 +651,17 @@ public final class MainActivity extends Activity {
     }
 
     private boolean micPermission() {
-        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        return device.granted(Manifest.permission.RECORD_AUDIO);
+    }
+
+    private boolean needsNotifications() {
+        return Build.VERSION.SDK_INT >= 33 && !device.granted(Manifest.permission.POST_NOTIFICATIONS);
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if ((current != Request.PERMISSION && current != Request.BACKGROUND_PERMISSION) || code != pendingCode || returned) return;
+        device.permissionResult(permissions, results);
         returned = true;
         if (active()) clearPending(true);
     }
