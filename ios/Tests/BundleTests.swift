@@ -28,6 +28,16 @@ final class BundleTests: XCTestCase {
             });
             const core = await import(new URL('./core.js', document.baseURI).href);
             if (core.validate('camera', '').kind !== 'camera') return false;
+            const companion = await import(new URL('./companion.js', document.baseURI).href);
+            const alarm = await import(new URL('./alarm.js', document.baseURI).href);
+            const dialogue = companion.createDialogue();
+            const sentence = 'Поставь будильник на 5 утра на завтра';
+            const early = new Date(2026, 11, 17, 4, 55);
+            const proposal = dialogue(sentence, { now: early }).task;
+            if (proposal?.alarm?.value !== '2026-12-18 05:00') return false;
+            if (alarm.sleepDuration(proposal.alarm.at - early).digits !== '24:05:00') return false;
+            const reviewed = alarm.resolveAlarm(proposal.alarm.value, new Date(2026, 11, 18, 0, 0));
+            if (reviewed.target.getTime() !== proposal.alarm.at) return false;
             return [
               ['music','Jazz'], ['apple','Jazz'], ['youtube','Jazz'], ['x','Тест'],
               ['maps','Краков'], ['maps','маршрут до Варшавы'], ['translate','Добро & мир'],

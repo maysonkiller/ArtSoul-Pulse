@@ -52,6 +52,24 @@ jobs:
           cp -R ../www "$workspace/"
           ditto -c -k --keepParent --norsrc "$workspace" "$RUNNER_TEMP/preview/Pulse-Xcode.zip"
 
+      - name: Start an available iPhone while building
+        run: |
+          set -euo pipefail
+          phone=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          choices = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              match = re.search(r"\.iOS-(\d+)-(\d+)", runtime)
+              if match and int(match.group(1)) >= 26:
+                  for d in devices:
+                      if d["name"].startswith("iPhone"):
+                          choices.append((int(match.group(1)), int(match.group(2)), d["udid"]))
+          if not choices:
+              sys.exit("No iOS 26+ iPhone simulator is available on this runner.")
+          print(max(choices)[2])')
+          echo "phone=$phone" >> "$GITHUB_ENV"
+          xcrun simctl boot "$phone" || xcrun simctl list devices booted
+
       - name: Build unsigned device binary
         run: |
           set -euo pipefail
@@ -64,6 +82,7 @@ jobs:
           test -f "$app/www/alarm.js"
           test ! -f "$app/embedded.mobileprovision"
           plutil -extract NSAlarmKitUsageDescription raw -o - "$app/Info.plist" | grep -q .
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Info.plist")" = "$(python3 -c 'import json;print(json.load(open("../package.json"))["version"])')"
           xcrun lipo "$app/Pulse" -verify_arch arm64
           ditto --norsrc "$app" "$RUNNER_TEMP/unsigned/Payload/Pulse.app"
           cd "$RUNNER_TEMP/unsigned"
@@ -94,21 +113,12 @@ jobs:
           compression-level: 0
 
       - name: Run XCTest on an available iPhone simulator
+        timeout-minutes: 12
         run: |
           set -euo pipefail
-          phone=$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          choices = []
-          for runtime, devices in json.load(sys.stdin)["devices"].items():
-              match = re.search(r"\.iOS-(\d+)-(\d+)", runtime)
-              if match and int(match.group(1)) >= 26:
-                  for d in devices:
-                      if d["name"].startswith("iPhone"):
-                          choices.append((int(match.group(1)), int(match.group(2)), d["udid"]))
-          if not choices:
-              sys.exit("No iOS 26+ iPhone simulator is available on this runner.")
-          print(max(choices)[2])')
+          xcrun simctl bootstatus "$phone" -b
           xcodebuild -project Pulse.xcodeproj -scheme Pulse -configuration Debug \
             -destination "platform=iOS Simulator,id=$phone" \
             -derivedDataPath "$RUNNER_TEMP/simulator" \
-            -parallel-testing-enabled NO test
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 120 test

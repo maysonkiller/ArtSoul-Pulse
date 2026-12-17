@@ -13,6 +13,8 @@ A voice assistant prototype for Android, iOS and the web. [Русское рук
 
 ## Wake up on the right date
 
+[iPhone installation](docs/iphone-install.md#english) · [Safari fallback](docs/iphone-alarm-shortcut.md)
+
 Say “Set an alarm for 5 AM tomorrow”. On December 17, 2026 at 21:30 the target is December 18, 2026 at 05:00 with 7 hours and 30 minutes remaining. At 04:55 on December 17 the same request means 24 hours and 5 minutes. Phone-local calendar dates and elapsed seconds are computed separately. Reviewing a chat card after midnight keeps its original date. Explicit dates can use YYYY-MM-DD HH:mm.
 
 AlarmKit schedules one fixed instant and Pulse checks the system record before showing success. The Clock shortcut only receives HH:mm and is offered for the next unambiguous occurrence. Browser previews by themselves never schedule an alarm. Test your own device with a backup alarm before relying on it.

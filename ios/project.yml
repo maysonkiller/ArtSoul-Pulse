@@ -25,6 +25,8 @@ targets:
       path: Pulse/Info.plist
       properties:
         CFBundleDisplayName: ArtSoul Pulse
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleLocalizations: [en, ru]
         NSAlarmKitUsageDescription: Schedule one-time Pulse alarms after you review the date and time.
         NSFaceIDUsageDescription: Verify your identity to open your ArtSoul Pulse tasks.

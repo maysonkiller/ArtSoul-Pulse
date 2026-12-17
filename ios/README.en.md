@@ -17,7 +17,7 @@ open Pulse.xcodeproj
 
 Select a simulator and run **Product → Test**. Repeat with the scheme language set to English and Russian. For a personal device, choose your development team and a unique bundle identifier under **Signing & Capabilities**. Select your iPhone and press **Run**. Set a device passcode before testing unlock.
 
-Linux checks cover Swift syntax, project paths, the icon catalog and the English and Russian string tables. Compilation with Apple SDKs, signing, XCTest and hardware validation still require a Mac and compatible hardware.
+GitHub Actions builds both the unsigned iPhone archive and Simulator app. [Install a downloaded project](../docs/iphone-install.md#english). Check XCTest results for the selected commit. Device signing, permissions and ringing still need on-device verification.
 
 ## One-time alarms in Pulse
 

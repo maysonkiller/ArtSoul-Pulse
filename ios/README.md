@@ -17,7 +17,7 @@ open Pulse.xcodeproj
 
 В Xcode выберите симулятор и выполните **Product → Test**. Для установки на свой iPhone выберите команду разработчика в **Signing & Capabilities** и уникальный Bundle Identifier. Выберите устройство и нажмите **Run**. Настройте системный код блокировки телефона.
 
-В Linux проверены синтаксические деревья файлов Swift, ссылки на исходники в конфигурации XcodeGen, каталог иконки и соответствие русских и английских строк. Компиляция с Apple SDK, подпись, тесты XCTest и проверка на реальном iPhone ещё нужны. Неподписанный IPA из сборочного процесса нельзя установить на iPhone напрямую.
+GitHub Actions builds both the unsigned iPhone archive and Simulator app. [Install a downloaded project](../docs/iphone-install.md#english). Check XCTest results for the selected commit. Device signing, permissions and ringing still need on-device verification.
 
 ## Разовый будильник в Pulse
 
