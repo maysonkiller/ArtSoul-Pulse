@@ -4,7 +4,7 @@ A voice assistant prototype for Android, iOS and the web. [Русское рук
 
 ## Install
 
-Open **Releases → v0.7.0-preview** in this repository for the web edition and Android APKs.
+To open Pulse 0.7, choose **Deployments → github-pages → View deployment** in the repository. Select **Voice** or append `v07/?open=listen` to the site root. Check the version of the Android APK on **Releases** before installing.
 
 - **iPhone and iPad.** Open the web edition in Safari and select **Share → Add to Home Screen → Add**. Enable **Open as Web App** when offered. [iPhone guide](docs/iphone-install.md#english)
 - **Android 11 or later.** Choose Offline or Connected, verify the APK checksum and tap **Install**. Keep Play Protect on. Revoke any temporary installation permission afterwards.

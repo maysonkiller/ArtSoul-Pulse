@@ -4,7 +4,7 @@
 
 ## Сейчас с телефона
 
-1. Во вкладке **Releases → v0.7.0-preview** найдите веб-версию Pulse. Откройте сайт в **Safari**. Если вы перешли из чата, выберите «Открыть в Safari».
+1. В репозитории выберите **Deployments → github-pages → View deployment**. Откройте сайт в **Safari**. Если вы перешли из чата, выберите «Открыть в Safari».
 2. Нажмите **Поделиться**. В некоторых версиях Safari кнопка находится в меню **…**.
 3. Выберите **На экран «Домой»**. Если доступно, включите **Открыть как веб-приложение**. Нажмите **Добавить**.
 
@@ -52,7 +52,7 @@
 
 ## English
 
-Open **Releases → v0.7.0-preview** in the repository. Open the web edition in Safari and choose **Share → Add to Home Screen**. Enable **Open as Web App** when offered, then tap **Add**.
+Choose **Deployments → github-pages → View deployment** in the repository. Open the web edition in Safari and choose **Share → Add to Home Screen**. Enable **Open as Web App** when offered, then tap **Add**.
 
 1. Open **Voice setup** (`?open=listen`), tap **Record 5 seconds**, grant microphone access and speak. Tap **Play recording → Erase recording**. Hiding the page or leaving this section clears the recording.
 2. If **On-device voice** is available, tap **Enable voice**. The separate Vosk download matches the interface language, about 47 MB for English or 51 MB for Russian. For system dictation, choose **Enter command**, use the keyboard microphone and tap **Go**. The system service may process audio online.
