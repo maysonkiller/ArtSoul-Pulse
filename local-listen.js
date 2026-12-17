@@ -210,6 +210,7 @@ export function modelPanel(panel,{go,notify,beforeStart}){
  '</p><p id="pack-state" role="status"></p><button id="load-pack" class="primary"></button><button id="try-pack" class="primary" hidden>'+icon('mic')+
  t('Произнести команду','Speak a command')+'</button><button id="apps-pack" class="secondary" hidden>'+t('Открыть приложение голосом','Open app by voice')+
  '</button><button id="talk-pack" class="secondary" hidden>'+t('Начать разговор','Start a conversation')+
+ '</button><button id="live-pack" class="secondary" hidden>'+t('Диалог без рук','Hands-free chat')+
  '</button><button id="stop-pack" class="secondary" hidden>'+t('Перейти на системную диктовку','Use system dictation')+
  '</button><p class="fine">'+t('При первом запуске загрузится около 51 МБ. Для системного голоса правила обработки звука определяет поставщик.','First use downloads about 47 MB. System dictation follows the speech provider’s audio policy.')+'</p></section>'
  const $=key=>panel.querySelector('#'+key)
@@ -220,7 +221,7 @@ export function modelPanel(panel,{go,notify,beforeStart}){
    load.hidden=ready;load.disabled=!local.available()
    load.textContent=t('Подключить голос · 51 МБ','Enable voice · 47 MB')
    $('stop-pack').hidden=!local.enabled()
-   $('try-pack').hidden=$('talk-pack').hidden=$('apps-pack').hidden=!ready
+   $('live-pack').hidden=$('try-pack').hidden=$('talk-pack').hidden=$('apps-pack').hidden=!ready
    output.textContent=ready?t('Готово. Попробуйте «Открой камеру».','Ready. Try “Open camera”.'):
     !local.available()?t('Откройте страницу в Safari или Chrome и проверьте доступ к микрофону.','Open this page in Safari or Chrome and check microphone access.'):
     t('Подходит, если браузер не слышит команды.','Try this if browser dictation fails.')
@@ -243,6 +244,7 @@ export function modelPanel(panel,{go,notify,beforeStart}){
  $('stop-pack').onclick=()=>{local.disable();draw()}
  $('try-pack').onclick=()=>go('dictate')
  $('apps-pack').onclick=()=>go('apps')
+ $('live-pack').onclick=()=>go('live')
  $('talk-pack').onclick=()=>go('companion')
  draw()
  if(local.enabled()&&!local.ready())prepare()
