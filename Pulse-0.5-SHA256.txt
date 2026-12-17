@@ -1,0 +1,8 @@
+4c4a4d4e91a3d140436e2b410ea29be144fc18244489c18502ddc15dfdf88475  Pulse-iOS-0.5-unsigned.ipa
+87516816e2374d8d20dfce8132a5fac932fde8525cebb39a1cf559a4b5059ed1  Pulse-iOS-0.5-Xcode.zip
+13176a96c51ceb5e78218b2a703ac519ef641913de66f8b969ea720dbd481857  Pulse-iOS-0.5-Simulator.zip
+c9c99850f872a3d3f8b03c607224f258d793ebfb4f9096a3d6c0a7d160dfdc96  Pulse-0.5-Demo.pdf
+791b83151ea1279168c04fea587abbba126bef2433c8242a9cfdaeeefb1f52f5  Pulse-0.5-Connected.apk
+51a1decaaf7648638c34999fbf798a4353c92b970b8cd03faedbb6f670475092  Pulse-0.5-Offline.apk
+678f6360e0c7b0b1bc2d259c56c02792e8142711fd3b8e485f0da75cca0bcadc  ArtSoul-Pulse-0.5.zip
+ca0d81cfb25a15c67a1aed9ad11550fddb287e1e1f700a93e37464724a9aba6d  ArtSoul-Pulse-0.5.bundle
