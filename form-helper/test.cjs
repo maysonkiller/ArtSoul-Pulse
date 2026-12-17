@@ -5,6 +5,10 @@ const { chromium } = require("playwright");
 
 const extension = path.join(__dirname, "extension");
 const manifest = JSON.parse(fs.readFileSync(path.join(extension, "manifest.json")));
+const messages = Object.fromEntries(["ru","en"].map(lang => [
+  lang, JSON.parse(fs.readFileSync(path.join(extension, "_locales", lang, "messages.json")))
+]));
+assert.deepEqual(Object.keys(messages.ru).sort(), Object.keys(messages.en).sort());
 assert.deepEqual(manifest.permissions, ["activeTab", "scripting"]);
 assert(!manifest.host_permissions && !manifest.content_scripts && !manifest.background);
 
@@ -41,16 +45,17 @@ const template = `<!doctype html><meta charset="utf-8">
       const result = await target.evaluate("visitForm(..." + JSON.stringify(args) + ")");
       return [{frameId: 0, result}];
     });
-    await popup.addInitScript(() => {
+    await popup.addInitScript(translations => {
       window.active = 17;
       window.browser = {
+        i18n: {getMessage: id => translations[location.search === "?en" ? "en" : "ru"][id].message},
         tabs: {query: async () => [{id: window.active}]},
         scripting: {executeScript: ({target, func, args}) => {
           if (func !== visitForm) throw Error();
           return window.inject({tabId: target.tabId, args});
         }}
       };
-    });
+    }, messages);
     await popup.route("**/*", route => {
       const {pathname} = new URL(route.request().url());
       if (!["/popup.html","/popup.css","/popup.js"].includes(pathname)) return route.abort();
@@ -133,7 +138,21 @@ const template = `<!doctype html><meta charset="utf-8">
       await popup.waitForSelector("#status:text('не удалось')");
       await unchanged();
     }
-    console.log("OK — review, cancel, fill, no submit, address, labels, sensitive fields, stale preview, tab switch");
+    await setup();
+    await popup.goto("https://popup.example.org/" + manifest.action.default_popup + "?en");
+    assert.equal(await popup.locator("html").getAttribute("lang"), "en");
+    assert.equal(await popup.textContent("#review"), "Review fields");
+    await target.evaluate(() => {
+      document.querySelector('[for="name"]').textContent = "Name";
+      document.querySelector('[for="city"]').textContent = "City";
+    });
+    await review({site, fields: {Name: "Anna", City: "Warsaw"}});
+    await popup.click("#confirm");
+    await popup.waitForSelector("#status:text('Fields filled')");
+    assert.equal(await target.inputValue("#name"), "Anna");
+    assert.equal(await target.inputValue("#city"), "Warsaw");
+    assert.deepEqual(await target.evaluate(() => window.events), []);
+    console.log("OK — English and Russian, review, cancel, fill, no submit, address, labels, sensitive fields, stale preview, tab switch");
   } finally {
     await browser.close();
   }

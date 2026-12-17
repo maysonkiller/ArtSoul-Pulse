@@ -15,7 +15,7 @@ import java.util.UUID;
 
 /** A single-use camera destination. No externally addressable paths or storage permissions. */
 public final class CaptureProvider extends ContentProvider {
-    static final String AUTHORITY = "app.artsoul.pulse.preview.capture";
+    static String authority(Context context) { return context.getPackageName() + ".capture"; }
 
     private static File folder(Context context) {
         return new File(context.getCacheDir(), "capture");
@@ -24,7 +24,7 @@ public final class CaptureProvider extends ContentProvider {
     static Uri create(Context context, boolean video) {
         File dir = folder(context);
         if (!dir.exists() && !dir.mkdir()) throw new IllegalStateException();
-        return new Uri.Builder().scheme("content").authority(AUTHORITY)
+        return new Uri.Builder().scheme("content").authority(authority(context))
             .appendPath(UUID.randomUUID() + (video ? ".mp4" : ".jpg")).build();
     }
 
@@ -35,7 +35,7 @@ public final class CaptureProvider extends ContentProvider {
 
     private File file(Uri uri) {
         String path = uri.getEncodedPath();
-        if (!AUTHORITY.equals(uri.getEncodedAuthority()) || path == null
+        if (!authority(getContext()).equals(uri.getEncodedAuthority()) || path == null
                 || !path.matches("/[0-9a-f-]{36}[.](?:jpg|mp4)")) {
             throw new IllegalArgumentException();
         }

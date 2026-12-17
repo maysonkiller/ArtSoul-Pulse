@@ -1,4 +1,5 @@
 const icons={
+ sliders:"M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
  alarm:'M20 13a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 9v4l3 2M2 6l4-4M18 2l4 4M7 19l-2 3M17 19l2 3',
  companion:'M2 13v-2m4 6V7m4 13V4m4 12V8m4 10V6m4 7v-2',
  x:'M4 3h5l11 18h-5z M20 3l-7 8M4 21l7-8',

@@ -58,7 +58,7 @@ final class SelectedFiles {
 
     private boolean valid(Uri uri) {
         if (uri == null || !"content".equals(uri.getScheme()) || uri.getAuthority() == null
-                || CaptureProvider.AUTHORITY.equals(uri.getAuthority())) return false;
+                || CaptureProvider.authority(context).equals(uri.getAuthority())) return false;
         if (!"gguf".equals(kind)) return true;
         String[] columns = {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
         try (Cursor cursor = context.getContentResolver().query(uri, columns, null, null, null)) {

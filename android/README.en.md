@@ -1,0 +1,29 @@
+# ArtSoul Pulse 0.4 for Android
+
+These test builds require Android 11 or later, a current Android System WebView and a device screen lock. Check the APK checksum and use fictional test data first.
+
+- **ArtSoul Pulse** (`app.artsoul.pulse.preview`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
+- **Pulse Connected** (`app.artsoul.pulse.connected`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
+
+## Background playback controls
+
+1. On Android 12 or later, check that your device supports on-device speech recognition for the selected language. Install the language pack using your Android speech provider if needed. Choose Russian or English in Pulse, select a wake name such as “Iskra”, start music in a player and return to Pulse.
+2. In Pulse, open **Settings → Background media → Start for 15 minutes**. Allow the microphone and notifications, confirm the duration and check for the ongoing microphone notification. You may then switch apps. Leave the screen on and the phone unlocked.
+3. Say “Iskra, pause”, “Iskra, resume”, “Iskra, next track”, “Iskra, previous track”, “Iskra, louder” or “Iskra, quieter”. Alternatively, say “Iskra”, wait for “Listening” or a short cue and speak one command within eight seconds. Android routes media keys to the current player. The player decides which commands work.
+4. Tap **Stop** in the notification or say “Iskra, stop listening”. Screen off, device lock, timeout, loss of notification access or starting regular dictation in Pulse ends the session. A new session requires explicit opt-in.
+
+Anyone nearby can say a command. This foreground service uses only the on-device recognizer and only controls playback, media volume or the microphone session. Pulse saves no background audio or transcripts and sends none to a server. Android speech services use short turns with gaps. They may miss words, duck playback, beep or terminate early. If local recognition is unavailable the session stops.
+
+While Pulse is open, regular dictation uses the system speech service, which may process speech online. Avoid speaking secrets. Use keyboard dictation if microphone access is denied. A matching installed voice is required for spoken replies.
+
+To launch an installed app, give the exact visible launcher label. Check both the app name and package in the confirmation dialog. If more than one app matches, open it manually. After separate hands-free consent while Pulse is visible, searches may open YouTube, YouTube Music or Apple Music directly. The search terms are included in the outgoing link.
+
+## Alarm
+
+Say “Wake me up at 7 AM” or use the alarm screen. Check the date, local time and countdown. Relative wake times round up to a whole minute. Confirm the handoff and check the alarm, sound and enabled state in Clock. Some Clock apps immediately activate an alarm after confirmation. Pulse cannot read your existing alarms or verify that the alarm will ring. Set ambiguous dates manually, including repeated hours during clock changes. Test an alarm a few minutes ahead with your screen locked before relying on it.
+
+## Build and verification
+
+Follow the commands in [the build guide](README.md#сборка). Set `CONNECTED=1` only for the connected variant. By default each build generates and discards a temporary test signing key. A differently signed build cannot replace your installation. Uninstalling erases the app journal. For private repeat builds, use your own PKCS12 keystore with alias `pulse` and provide `PULSE_KEYSTORE` and `PULSE_PASSWORD` through a secure build environment.
+
+The tests cover parsing, clock transitions, APK permissions, variant isolation and packaged UI behavior with mock Android events. On hardware, also check permission denial, microphone stop, timeout, screen lock, language support, app launch review, media response and an actual alarm.

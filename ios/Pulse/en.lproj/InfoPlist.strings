@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Verify your identity to open your ArtSoul Pulse tasks.";
+"NSCameraUsageDescription" = "Use the camera when you choose to take a photo or record a video.";
+"NSMicrophoneUsageDescription" = "Use the microphone for voice commands, conversations with Iskra and audio in videos you record.";
+"NSSpeechRecognitionUsageDescription" = "Transcribe speech in the app language or use your first iOS language for personal commands. Apple may process audio when on-device recognition is unavailable.";
+"NSPhotoLibraryUsageDescription" = "Choose photos or videos for your ArtSoul Pulse task.";

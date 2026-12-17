@@ -1,6 +1,16 @@
 # Pulse · Формы
 
-Дополнительное расширение WebExtensions MV3. Работает отдельно от приложения, не получает его ключи, PIN или журнал. Для заполнения используется только текущая вкладка. Приложение само расширение не устанавливает.
+Дополнительное расширение WebExtensions MV3. Работает отдельно от приложения, не получает его ключи, PIN или журнал. Для заполнения используется только текущая вкладка. Расширение нужно установить отдельно. Интерфейс следует языку браузера. Для русского языка используется русский перевод, для остальных — английский. При упаковке сохраните каталог `_locales`.
+
+## Pulse · Forms in English
+
+The extension uses your browser language independently of Pulse. Install the entire `extension` directory, including `_locales`. In Chromium use **Load unpacked** on `chrome://extensions` in developer mode. In Firefox use **Load Temporary Add-on** under **This Firefox** on `about:debugging`. Mobile distribution requires separate signing.
+
+1. Open a trusted HTTPS form and scroll until all intended fields and labels are visible. Choose **Pulse · Forms** from your browser extensions.
+2. Paste the draft, for example `{"site":"https://example.org/form","fields":{"Name":"Anna","City":"Warsaw"}}`. Only plain, empty text fields with approved labels are supported.
+3. Choose **Review fields**, check the exact address and each value, then select **Fill fields** within a minute or **Cancel**. Review the page before submitting it yourself.
+
+**The site can read or save values as soon as the extension fills them.** Keep passwords, payment details, verification codes and confidential information out of drafts. The operating system clipboard is outside the Pulse vault.
 
 ## Как заполнить форму
 

@@ -1,52 +1,76 @@
 import {guard, interpret, labels, screenFor} from './core.js'
+import {controlFor} from './controls.js'
 import {icon} from './ui.js'
+import {assistantName, isEN, lang, locale, stripName, t} from './locale.js'
 
-const tips = [
+const tips = isEN ? [
+  'Pick a color. Can you find five shades of it around you in five minutes? Take a close-up of each one to make a palette for today.',
+  'Listen for three sounds outside. Imagine how a story featuring all three might begin.',
+  'Draw a cup without lifting your pen. Now switch hands and see how the drawing changes.'
+] : [
   'Выберите цвет и за пять минут найдите вокруг пять его оттенков. Снимите их крупным планом. Получится своя палитра дня.',
   'Запишите три звука за окном. Попробуйте придумать начало истории, в которой слышны все три.',
   'Возьмите обычную чашку и нарисуйте её одной непрерывной линией. Затем повторите рисунок другой рукой.'
 ]
 const music = {
-  'расслабиться': ['тихий джаз', 'акустическая гитара'],
-  'сосредоточиться': ['лоу-фай без слов', 'фортепианный минимализм'],
-  'взбодриться': ['солнечный фанк', 'танцевальный соул']
+  relax:[/расслаб|отдохн|успокои|relax|unwind|calm|chill/, t('тихий джаз','soft jazz'), t('акустическая гитара','acoustic guitar')],
+  focus:[/сосредоточ|работ|учеб|focus|concentrate|study|work/, t('лоу-фай без слов','instrumental lo-fi'), t('фортепианный минимализм','minimalist piano')],
+  energy:[/взбодр|бодрост|энерги|energ|wake up|upbeat|dance/, t('солнечный фанк','upbeat funk'), t('танцевальный соул','dance soul')]
 }
-const help = 'Могу подсказать время, предложить идею или подготовить команду. Скажите «Погода в Казани», «Поставь будильник на 7 утра» или «Заметка, купить краски». Проверить и продолжить можно только на экране.'
-const screens = {clock:'Журнал', home:'Главная', inbox:'Входящие', shield:'Настройки', help:'Примеры команд'}
+const help = t(
+  'Могу подсказать время, предложить идею или подготовить команду. Скажите «Погода в Казани», «Поставь будильник на 7 утра» или «Заметка, купить краски». Команды с подтверждением покажу на экране.',
+  'I can tell you the time, suggest an activity or help with a Pulse command. Try “Weather in London”, “Set an alarm for 7 AM” or “Note, buy paint”. When a command needs your approval, I’ll show it on screen.'
+)
+const screens = {
+  clock:t('Журнал','History'), home:t('Главная','Home'), inbox:t('Входящие','Inbox'),
+  shield:t('Настройки','Settings'), help:t('Примеры команд','Voice commands')
+}
 const internal = {
-  'заблокируй пульс':'Заблокировать Pulse',
-  'включи озвучивание':'Включить озвучивание',
-  'выключи озвучивание':'Выключить озвучивание'
+  'заблокируй пульс':t('Заблокировать Pulse','Lock Pulse'),
+  'включи озвучивание':t('Включить озвучивание','Turn voice replies on'),
+  'выключи озвучивание':t('Выключить озвучивание','Turn voice replies off'),
+  'lock pulse':t('Заблокировать Pulse','Lock Pulse'),
+  'turn voice replies on':t('Включить озвучивание','Turn voice replies on'),
+  'turn voice replies off':t('Выключить озвучивание','Turn voice replies off')
 }
 const ask = [
-  [/^(?:позвони|набери)$/, 'Кому позвонить? Назовите имя или номер.', 'позвони '],
-  [/^(?:какая )?погода$/, 'Для какого города поискать прогноз?', 'погода в '],
-  [/^(?:заметка|создай заметку|запиши|запомни)$/, 'Что записать в заметку?', 'заметка: '],
-  [/^(?:переведи|переведи на английский)$/, 'Какую фразу перевести на английский?', 'переведи '],
-  [/^(?:(?:поставь|заведи|установи)(?: мне)? будильник|разбуди меня)$/, 'Во сколько хотите проснуться?', 'будильник ']
+  ['call', /^(?:позвони|набери|call|dial|make a call)$/, t('Кому позвонить? Назовите имя или номер.', 'Who would you like to call? Say a name or number.'), t('позвони ', 'call ')],
+  ['weather', /^(?:(?:какая )?погода|weather|(?:what's|what is|how's|how is) the weather(?: like)?(?: today)?)$/, t('Для какого города поискать прогноз?', 'Which city would you like the forecast for?'), t('погода в ', 'weather in ')],
+  ['note', /^(?:заметка|создай заметку|запиши|запомни|(?:(?:make|write|take|create|add) (?:a )?)?note)$/, t('Что записать в заметку?', 'What should the note say?'), t('заметка: ', 'note: ')],
+  ['translate', /^(?:переведи|переведи на английский|translate(?: (?:in)?to english)?)$/, t('Какую фразу перевести на английский?', 'What would you like to translate into English?'), t('переведи ', 'translate ')],
+  ['alarm', /^(?:(?:поставь|заведи|установи)(?: мне)? будильник|разбуди меня|set (?:me )?(?:an? )?alarm|wake me up)$/, t('Во сколько хотите проснуться?', 'What time would you like to wake up?'), t('будильник ', 'alarm ')]
 ]
-
-const normalize = text => text.trim().toLowerCase().replace(/ё/g, 'е')
+const normalize = text => text.trim().toLowerCase().replace(/ё/g, 'е').replace(/’/g, "'")
   .replace(/[.!?…]+$/, '').replace(/\s+/g, ' ').trim()
 
 function taskFor(text) {
-  const cmd = normalize(text).replace(/^(?:(?:галя|точка)[, ]+)?(?:(?:через )?(?:пульс|pulse)[, ]+)?/, '')
+  const cmd = normalize(stripName(text)).replace(/^(?:(?:галя|точка)[, ]+)?(?:(?:через )?(?:пульс|pulse)[, ]+)?/, '')
   if (Object.hasOwn(internal, cmd)) return {text, title:internal[cmd], value:''}
   const screen = screenFor(text)
   if (screen) return {text, title:screens[screen] || labels[screen], value:''}
   const {kind, value} = interpret(text)
-  const detail = kind !== 'alarm' ? value : value.startsWith('+') ? 'Через ' + Number(value) + ' мин.'
-    : value.replace('tomorrow ', 'Завтра в ').replace('today ', 'Сегодня в ')
+  const detail = kind !== 'alarm' ? value : value.startsWith('+') ? t('Через ', 'In ') + Number(value) + t(' мин.', ' min')
+    : value.replace('tomorrow ', t('Завтра в ', 'Tomorrow at ')).replace('today ', t('Сегодня в ', 'Today at '))
   return {text, title:labels[kind], value:detail}
+}
+
+function dateReply(q, now) {
+  const day = q.split(' ').pop()
+  const delta = ({вчера:-1, завтра:1, послезавтра:2, yesterday:-1, tomorrow:1})[day] || 0
+  const date = new Date(now)
+  date.setDate(date.getDate() + delta)
+  const label = isEN ? delta < 0 ? 'Yesterday was ' : delta ? 'Tomorrow is ' : 'Today is '
+    : delta ? day[0].toUpperCase() + day.slice(1) + ' ' : 'Сегодня '
+  return label + date.toLocaleDateString(locale, {weekday:'long', day:'numeric', month:'long'}) + '.'
 }
 
 // Only the user's words or locally defined templates may enter the command parser.
 // The model is downstream of this function and can only supply plain reply text.
 export function createDialogue() {
   let name = '', last = '', context = '', index = 0, offer = ''
-  return (input, {now = new Date(), useModel = false, previousAnswer} = {}) => {
+  return (input, {now = new Date(), useModel = false, previousAnswer, quick} = {}) => {
     guard(input)
-    const raw = input.trim().replace(/^искра[\s,:—!.-]+/iu, '').trim()
+    const raw = stripName(input.trim()).trim()
     const q = normalize(raw)
     const pending = offer, previous = context
     context = offer = ''
@@ -58,116 +82,135 @@ export function createDialogue() {
     }
     const preview = task => {
       last = ''
-      return {answer:'Проверьте команду и нажмите на неё, чтобы продолжить.', task}
+      return {answer:t('Проверьте команду и нажмите на неё, чтобы продолжить.', 'Review the command, then tap it to continue.'), task}
     }
-    if (/^(?:стоп|хватит|отмена|отмени|остановись|замолчи|тише|заверши(?:ть)? (?:диалог|разговор)|выключи микрофон)$/.test(q)) {
-      return {answer:'Остановилась. Микрофон выключен.', end:true, silent:true}
+    if (/^(?:стоп|хватит|отмена|отмени|остановись|замолчи|заверши(?:ть)? (?:диалог|разговор)|выключи микрофон|stop|stop listening|stop talking|cancel|quiet|(?:end|stop|close) (?:the )?(?:chat|conversation|voice chat)|turn off (?:the )?(?:mic|microphone))$/.test(q)) {
+      return {answer:t('Микрофон выключен.', 'The microphone is off.'), end:true, silent:true}
     }
-    if (/^(?:пока|до встречи|до свидания|спокойной ночи|на этом все)$/.test(q)) {
-      return {answer:name ? 'До встречи, ' + name + '!' : 'До встречи!', end:true}
+    if (/^(?:пока|до встречи|до свидания|спокойной ночи|на этом все|bye|goodbye|good night|see you(?: later)?|that's all)$/.test(q)) {
+      return {answer:t('До встречи', 'See you soon') + (name ? ', ' + name : '') + '!', end:true}
     }
-    if (/^(?:нет|не надо|не нужно|не хочу|давай потом)$/.test(q)) return reply('Хорошо. О чём поговорим?')
-    const yes = /^(?:да|давай|конечно|хочу|попробуем|ага|хорошо|поищи|найди)$/.test(q)
+    // Inside a conversation, a bare "repeat" means the last reply. Explicit
+    // track and video commands still go to the player.
+    if (/^(?:(?:пожалуйста|please)[, ]+)?(?:повтори|повтори еще раз|что ты сказала|скажи еще раз|repeat(?: that)?|what did you say|say (?:it|that) again)(?:[, ]+(?:пожалуйста|please))?$/.test(q)) {
+      return reply(last || previousAnswer || t('С чего начнём?', 'Where shall we start?'), previous, pending)
+    }
+    // Never pass suggestions, reconstructed follow-ups or replies to this hook.
+    const action = quick?.(input.trim())
+    if (typeof action === 'string' && action) {
+      if (controlFor(input)?.type === 'scroll') {
+        context = previous
+        offer = pending
+        return {scrolled:true}
+      }
+      return reply(action)
+    }
+    if (/^(?:нет|не надо|не нужно|не хочу|давай потом|no|no thanks|no thank you|nope|not now|maybe later|never mind)$/.test(q)) {
+      return reply(t('Хорошо. О чём поговорим?', 'Sure. What’s on your mind?'))
+    }
+    const yes = /^(?:да|давай|конечно|хочу|попробуем|ага|хорошо|поищи|найди|yes(?: please)?|yep|yeah|sure|please|okay|ok|go ahead|let's try|search|find it)$/.test(q)
     if (pending && yes) return preview(taskFor(pending))
-    for (const [pattern, prompt, prefix] of ask) {
-      if (pattern.test(q)) return reply(prompt, prefix)
+    for (const [topic, pattern, prompt] of ask) {
+      if (pattern.test(q)) return reply(prompt, topic)
     }
-    if (q === 'помощь') return reply(help)
-    if (screenFor(raw) === 'companion') return reply('Я на связи. О чём хочется поговорить?')
-    if (previous === 'будильник ' && /^(?:\d|в |на |завтра |сегодня |через |семь|восемь)/.test(q)) {
-      try { return preview(taskFor(previous + raw)) } catch (error) { return reply(error.message, previous) }
+    if (/^(?:помощь|помоги|что (?:ты )?умеешь|что (?:ты )?можешь|как (?:это работает|ты работаешь)|какие есть команды|примеры команд|help|help me|what can you do(?: for me)?|how (?:does this|do you) work|how can you help(?: me)?)$/.test(q)) return reply(help)
+    if (!q || q === normalize(assistantName()) || screenFor(raw) === 'companion') {
+      return reply(t('Я на связи. О чём хочется поговорить?', 'I’m here. What would you like to talk about?'))
     }
-
-    let problem
-    try { return preview(taskFor(raw)) } catch (error) { problem = error.message }
-
-    const named = /^(?:(?:привет|здравствуй)[ ,!]+)?(?:меня зовут|мое имя|зови меня|называй меня)\s+([\p{L}][\p{L}'’-]{0,40})$/u.exec(q)
+    // “Call me Ana” is an introduction, whereas “call Ana” is a command.
+    const named = /^(?:(?:привет|здравствуй|hi|hello|hey)[ ,!]+)?(?:меня зовут|мое имя|зови меня|называй меня|my name is|my name's|call me|you can call me|i'm called)\s+([\p{L}][\p{L}'-]{0,40})$/u.exec(q)
     if (named) {
-      // Preserve the spelling the person typed, including ё.
       const word = raw.replace(/[.!?…]+$/, '').trim().split(/\s+/).pop()
       name = word[0].toUpperCase() + word.slice(1)
-      return reply('Приятно познакомиться, ' + name + '! Буду помнить ваше имя до конца этой беседы.')
+      return reply(t('Приятно познакомиться, ' + name + '! Буду помнить ваше имя до конца этой беседы.', 'Nice to meet you, ' + name + '! I’ll remember your name during this chat.'))
     }
-    if (/^(?:как меня зовут|помнишь,? как меня зовут|ты помнишь мое имя|кто я|что ты (?:знаешь|помнишь) обо мне)$/.test(q)) {
-      return reply(name ? 'Вас зовут ' + name + '.' : 'Пока не знаю вашего имени. Можете сказать «Меня зовут Саша».')
+    if (/^(?:как меня зовут|помнишь,? как меня зовут|ты помнишь мое имя|кто я|что ты (?:знаешь|помнишь) обо мне|what(?:'s| is) my name|do you (?:know|remember) my name|who am i|what do you (?:know|remember) about me)$/.test(q)) {
+      return reply(name ? t('Вас зовут ', 'Your name is ') + name + '.' : t('Пока не знаю вашего имени. Можете сказать «Меня зовут Саша».', 'I don’t know yet. You can say “My name is Alex”.'))
     }
-    if (/^забудь (?:имя|мое имя)$/.test(q)) {
+    if (/^(?:забудь (?:имя|мое имя)|forget my name)$/.test(q)) {
       name = ''
-      return reply('Больше не буду использовать имя в разговоре.')
+      return reply(t('Больше не буду использовать имя в разговоре.', 'I’ll stop using your name in this chat.'))
     }
-    if (/^(?:как тебя зовут|ты кто|кто ты|ты галя|расскажи о себе|как тебя (?:называть|звать))$/.test(q)) {
-      return reply('Я Искра, голосовой помощник Pulse. У меня нет доступа к вашей переписке в ChatGPT.')
+    if (/^(?:как тебя зовут|ты кто|кто ты|ты галя|расскажи о себе|как тебя (?:называть|звать)|who are you|what(?:'s| is) your name|what (?:should|can) i call you|tell me about yourself)$/.test(q)) {
+      return reply(t('Я ' + assistantName() + ', голосовой помощник Pulse. У меня нет доступа к вашей переписке в ChatGPT.',
+        'I’m ' + assistantName() + ', your voice assistant in Pulse. I can’t access your ChatGPT conversations.'))
     }
-    if (/^(?:помощь|помоги|что (?:ты )?умеешь|что (?:ты )?можешь|как (?:это работает|ты работаешь)|какие есть команды|примеры команд)$/.test(q)) return reply(help)
-    if (/^(?:(?:скажи|подскажи)[, ]+)?(?:время|который (?:сейчас )?час|сколько (?:сейчас )?(?:времени|время)|какое (?:сейчас )?время)(?: сейчас)?$/.test(q)) {
-      return reply('Сейчас ' + now.toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit'}) + '.', 'date')
+    if (/^(?:как (?:переименовать тебя|изменить твое имя)|how (?:can|do) i (?:rename you|change your name))$/.test(q)) {
+      return reply(t('Откройте «Доступ» и выберите «Имя помощника».', 'Open Settings and choose Assistant name.'))
     }
-    if (/^(?:сегодняшняя дата|какая (?:сегодня )?дата|какое (?:сегодня )?число|какой (?:сегодня )?день(?: недели)?)(?: сегодня)?$/.test(q)
-        || (previous === 'date' && /^(?:а )?(?:вчера|завтра|сегодня|послезавтра)$/.test(q))) {
-      const day = q.split(' ').pop()
-      const delta = ({вчера:-1, завтра:1, послезавтра:2})[day] || 0
-      const date = new Date(now)
-      date.setDate(date.getDate() + delta)
-      return reply((delta ? day[0].toUpperCase() + day.slice(1) : 'Сегодня') + ' ' +
-        date.toLocaleDateString('ru-RU', {weekday:'long', day:'numeric', month:'long'}) + '.', 'date')
+    if (/^(?:(?:скажи|подскажи)[, ]+)?(?:время|который (?:сейчас )?час|сколько (?:сейчас )?(?:времени|время)|какое (?:сейчас )?время)(?: сейчас)?$|^(?:what time is it|what(?:'s| is) the time|time|tell me the time|current time)(?: (?:right )?now)?$/.test(q)) {
+      return reply(t('Сейчас ', 'It’s ') + now.toLocaleTimeString(locale, {hour:'2-digit', minute:'2-digit'}) + '.', 'date')
     }
-
-    if (/^(?:открой|открыть|позвони|набери|погода|заметка|запомни|переведи|смс|сайт|письмо|телеграм|пост|разбуди|(?:поставь |установи |заведи )?будильник)(?: |$)|^(?:https?:|\{|\+?\d)/.test(q)) {
+    if (/^(?:сегодняшняя дата|какая (?:сегодня )?дата|какое (?:сегодня )?число|какой (?:сегодня )?день(?: недели)?)(?: сегодня)?$|^(?:what(?:'s| is) (?:the date|today's date)|what day(?: of the week)? is (?:it|today)|what date is it|today's date|date)(?: today)?$/.test(q)
+        || (previous === 'date' && /^(?:а |and |what about |how about )?(?:вчера|завтра|сегодня|послезавтра|today|yesterday|tomorrow)$/.test(q))) {
+      return reply(dateReply(q, now), 'date')
+    }
+    const followup = ask.find(([topic]) => topic === previous)
+    if (followup?.[0] === 'alarm' && /^(?:\d|в |на |завтра |сегодня |через |семь|восемь|at |for |in |tomorrow|today)/.test(q)) {
+      try { return preview(taskFor(followup[3] + raw)) } catch (error) { return reply(error.message, previous) }
+    }
+    let problem
+    try { return preview(taskFor(input.trim())) } catch (error) { problem = error.message }
+    if (/^(?:открой|открыть|позвони|набери|погода|заметка|запомни|переведи|смс|сайт|письмо|телеграм|пост|разбуди|(?:поставь |установи |заведи )?будильник|open|call|dial|weather|note|translate|sms|website|email|telegram|post|wake me|(?:set (?:an )?)?alarm)(?: |$)|^(?:https?:|\{|\+?\d)/.test(q)) {
       return reply(problem)
     }
 
-    const again = /^(?:а )?(?:еще|еще одну|еще вариант|другой вариант|что еще|дальше|продолжай|еще идею|давай еще|другую)$/.test(q)
-    if (/^(?:повтори|повтори еще раз|что ты сказала|скажи еще раз)$/.test(q)) {
-      return reply(last || previousAnswer || 'С чего начнём?', previous, pending)
+    const again = /^(?:а )?(?:еще|еще одну|еще вариант|другой вариант|что еще|дальше|продолжай|еще идею|давай еще|другую|more|another|another one|one more|anything else|what else|another idea|something else|keep going|go on|next)(?: please)?$/.test(q)
+    if (/^(?:привет|приветик|здравствуй(?:те)?|добрый (?:вечер|день)|доброе утро|ты здесь|ты тут|ты меня слышишь|hi|hello|hi there|hello there|hey|good (?:morning|afternoon|evening)|are you there|can you hear me)$/.test(q)) {
+      const greeting = t('Привет', 'Hi') + (name ? ', ' + name : '') + '!'
+      return reply(greeting + t(' Я ' + assistantName() + '. Как проходит день?', ' I’m ' + assistantName() + '. How’s your day going?'), 'mood')
     }
-    if (/^(?:привет|приветик|здравствуй(?:те)?|добрый (?:вечер|день)|доброе утро|искра|ты здесь|ты тут|ты меня слышишь)$/.test(q)) {
-      return reply('Привет' + (name ? ', ' + name : '') + '! Я Искра. Как проходит день?', 'mood')
+    if (/^(?:спасибо|благодарю|большое спасибо|спасибо большое|thanks|thank you|thanks a lot|thank you so much)$/.test(q)) {
+      return reply(t('Пожалуйста! Чем ещё помочь?', 'You’re welcome! What else can I help with?'))
     }
-    if (/^(?:спасибо|благодарю|большое спасибо|спасибо большое)$/.test(q)) return reply('Пожалуйста! Чем ещё помочь?')
-    if (/^(?:посоветуй|подбери|предложи) музыку$|^что послушать$|^хочу (?:послушать )?музыку$/.test(q)) {
-      return reply('Хочется расслабиться, сосредоточиться или взбодриться?', 'music')
+    if (/^(?:посоветуй|подбери|предложи) музыку$|^что послушать$|^хочу (?:послушать )?музыку$|^(?:music ideas|what (?:should|can) i listen to|(?:suggest|recommend|pick) (?:some )?music|i want to listen to music)$/.test(q)) {
+      return reply(t('Хочется расслабиться, сосредоточиться или взбодриться?', 'Would you like to relax, focus or get some energy?'), 'music')
     }
-    const mood = Object.keys(music).find(key => q.includes(key))
+    const mood = Object.keys(music).find(key => music[key][0].test(q))
     if ((previous === 'music' && mood) || (Object.hasOwn(music, previous) && (again || mood))) {
       const theme = mood || previous
-      index = theme === previous ? (index + 1) % music[theme].length : 0
-      const genre = music[theme][index]
-      return reply('Как вам такой вариант — ' + genre + '? Подготовить поиск в YouTube Music?', theme, 'Найди ' + genre + ' в YouTube Music')
+      index = theme === previous ? (index + 1) % 2 : 0
+      const genre = music[theme][index + 1]
+      return reply(t('Как вам такой вариант — ' + genre + '? Подготовить поиск в YouTube Music?',
+        'How about ' + genre + '? Would you like a YouTube Music search for it?'), theme,
+        t('Найди ' + genre + ' в YouTube Music', 'Find ' + genre + ' on YouTube Music'))
     }
-    if (/^(?:подскажи |дай |предложи )?(?:идея|идею|идея на вечер|идею на вечер|идею для фото|идею для творчества|мне скучно|чем заняться|что поделать)$/.test(q)
+    if (/^(?:подскажи |дай |предложи )?(?:идея|идею|идея на вечер|идею на вечер|идею для фото|идею для творчества|мне скучно|чем заняться|что поделать)$|^(?:give me (?:an |a creative )?idea|what should i do(?: tonight)?|i'm bored|i am bored|creative idea|idea for tonight|ideas for tonight|suggest an activity)$/.test(q)
         || previous === 'idea' && (again || yes)) {
       index = previous === 'idea' ? (index + 1) % tips.length : 0
-      return reply(tips[index] + ' Предложить ещё идею?', 'idea')
+      return reply(tips[index] + t(' Предложить ещё идею?', ' Want another idea?'), 'idea')
     }
-    if (/^(?:как (?:ты|дела|твои дела|у тебя дела|настроение)|а (?:ты|у тебя))$/.test(q)) {
-      return reply('Я на связи и готова поболтать. Как ваше настроение?', 'mood')
+    if (/^(?:как (?:ты|дела|твои дела|у тебя дела|настроение)|а (?:ты|у тебя)|how are you(?: doing)?|how's it going|what about you|and you|what's up)$/.test(q)) {
+      return reply(t('Я на связи. Как ваше настроение?', 'I’m here and ready to chat. How are you feeling?'), 'mood')
     }
-    if (previous === 'mood' && /^(?:все )?(?:хорошо|отлично|нормально|прекрасно|супер|замечательно)/.test(q)) {
+    if (previous === 'mood' && /^(?:все |i'm |i am |pretty )?(?:хорошо|отлично|нормально|прекрасно|супер|замечательно|good|great|fine|well|happy|okay|fantastic|wonderful)/.test(q)) {
       index = -1
-      return reply('Рада слышать! Предложить идею для небольшого творческого перерыва?', 'idea')
+      return reply(t('Приятно слышать! Предложить идею для небольшого творческого перерыва?', 'Glad to hear it! Would you like an idea for a creative break?'), 'idea')
     }
-    if (ask.some(([, , prefix]) => prefix === previous) && !raw.endsWith('?')) {
-      try { return preview(taskFor(previous + raw)) } catch (error) { return reply(error.message, previous) }
+    if (followup && !raw.endsWith('?')) {
+      try { return preview(taskFor(followup[3] + raw)) } catch (error) { return reply(error.message, previous) }
     }
     if (useModel) {
       last = ''
       return {prompt:raw}
     }
-    if (/^(?:мне )?(?:плохо|грустно|тяжело|одиноко|устал|устала|я устал|я устала)/.test(q)) {
+    if (/^(?:мне |я |i'm |i am |i feel )?(?:плохо|грустно|тяжело|одиноко|устал|устала|sad|lonely|tired|exhausted|stressed|not great|bad)/.test(q)) {
       index = -1
-      return reply('Жаль, что день выдался непростым. Попробуйте сделать короткую паузу и немного размяться. Предложить спокойное занятие?', 'idea')
+      return reply(t('Жаль, что день выдался непростым. Попробуйте сделать короткую паузу и немного размяться. Предложить спокойное занятие?',
+        'That sounds like a hard day. It might help to take a short break and stretch. Would you like a quiet activity to try?'), 'idea')
     }
-    const lookup = /^(?:что такое|кто так(?:ой|ая|ие)|расскажи (?:о|об)) (.{1,140})$/u.exec(q)
-    if (lookup) return reply('В базовом режиме я могу подготовить поиск в Википедии. Показать запрос?', 'wiki', 'Википедия ' + lookup[1])
-    return reply('В базовом режиме я пока не умею отвечать на такой вопрос. Спросите «Что ты умеешь?» или попросите идею на вечер.')
+    const lookup = /^(?:что такое|кто так(?:ой|ая|ие)|расскажи (?:о|об)|what is|what's|who is|who was|tell me about) (.{1,140})$/u.exec(q)
+    if (lookup) return reply(t('В базовом режиме я могу подготовить поиск в Википедии. Показать запрос?',
+      'In basic mode I can prepare a Wikipedia search for that. Would you like to see it?'), 'wiki', t('Википедия ', 'Wikipedia ') + lookup[1])
+    return reply(t('В базовом режиме я пока не умею отвечать на такой вопрос. Спросите «Что ты умеешь?» или попросите идею на вечер.',
+      'I can’t answer that in basic mode. Try “What can you do?” or ask for an idea for tonight.'))
   }
 }
 
 const languages = {
-  expectedInputs:[{type:'text', languages:['ru']}],
-  expectedOutputs:[{type:'text', languages:['ru']}]
+  expectedInputs:[{type:'text', languages:[lang]}],
+  expectedOutputs:[{type:'text', languages:[lang]}]
 }
-const persona = 'Ты Искра, русскоязычный собеседник в Pulse. Отвечай только по-русски кратко, простыми предложениями без разметки. Ты можешь только беседовать. У тебя нет доступа к приложениям, вебу или данным телефона. Не утверждай, что выполнила действия. Не запрашивай секреты.'
 
 function sphere() {
   // A pair of moving fans of light. No access to microphone samples is needed.
@@ -194,8 +237,14 @@ function sphere() {
   </span>`
 }
 
-const prompts = ['Что ты умеешь?', 'Идея на вечер', 'Что послушать?']
-const states = {
+const prompts = isEN ? ['What can you do?', 'Creative idea', 'Music ideas'] : ['Что ты умеешь?', 'Идея на вечер', 'Что послушать?']
+const states = isEN ? {
+  idle:['Where shall we start?', 'Say one phrase'],
+  listening:['Listening…', 'Stop listening'],
+  thinking:['Thinking…', 'Interrupt and speak'],
+  speaking:['Speaking…', 'Interrupt and speak'],
+  loading:['Loading the model…', 'Cancel loading']
+} : {
   idle:['С чего начнём?', 'Сказать одну фразу'],
   listening:['Слушаю…', 'Остановить микрофон'],
   thinking:['Думаю…', 'Перебить и говорить'],
@@ -204,31 +253,41 @@ const states = {
 }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-export function mountCompanion(root, {back, notify, execute, listen, speak, stopVoice}) {
+export function mountCompanion(root, {back, notify, execute, listen, speak, stopVoice, quick, startStandby, connectChat, chatModel}) {
+  const assistant = assistantName()
+  const persona = t(
+    'Ты ' + assistant + ', голосовой помощник Pulse. Отвечай только по-русски кратко, простыми предложениями без разметки. Ты можешь только беседовать. У тебя нет доступа к приложениям, вебу или данным телефона. Не утверждай, что выполнила действия. Не запрашивай секреты.',
+    'Your name is ' + assistant + '. You are the voice assistant in Pulse. Use short, natural sentences in English and plain text. You can only chat. You cannot access apps, the web or phone data. Never claim to have performed actions or ask for secrets.'
+  )
+  const userLabel = t('Пользователь', 'User')
+  const clearText = t('Очистить беседу', 'Clear chat')
   const view = document.createElement('section')
   view.className = 'iskra'
+  view.dataset.standby = String(typeof startStandby === 'function')
   view.innerHTML = `
     <div class="sk-top">
-      <button id="iskraBack" aria-label="Назад">${icon('back')}</button>
+      <button id="iskraBack" aria-label="${t('Назад','Back')}">${icon('back')}</button>
       <div>
-        <h1>Искра</h1>
+        <h1></h1>
         <button id="iskraMode" aria-expanded="false" aria-controls="iskraInfo">
-          <span>Базовый режим</span><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="m1 1 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+          <span></span><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="m1 1 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
         </button>
       </div>
-      <button id="iskraClear" aria-label="Очистить беседу" title="Очистить беседу" disabled>
+      <button id="iskraClear" aria-label="${clearText}" title="${clearText}" disabled>
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></svg>
       </button>
     </div>
     <div id="iskraInfo" hidden>
-      <p>В базовом режиме я отвечаю по готовым сценариям. Знаю время, помню ваше имя в этой беседе и помогаю с командами Pulse.</p>
+      <p>${t('В базовом режиме я отвечаю по готовым сценариям. Знаю время, помню ваше имя в этой беседе и помогаю с командами Pulse.', 'Basic mode uses preset replies. I can tell the time, remember your name during this chat and help with Pulse commands.')}</p>
       <p id="iskraAvailability"></p>
+      <button id="iskraChat" class="secondary" hidden>${t('Продолжить с ChatGPT','Continue with ChatGPT')}</button>
       <button id="iskraModel" class="secondary" hidden></button>
-      <label id="iskraPicker" hidden>Выбрать локальную модель GGUF
+      <label id="iskraPicker" hidden>${t('Выбрать локальную модель GGUF','Choose a GGUF model from this device')}
         <input type="file" accept=".gguf,application/octet-stream">
       </label>
-      <button id="iskraUnload" class="secondary" hidden>Отключить модель</button>
-      <p>Модель может ошибаться. Её ответы не запускают команды. Переход на другой экран Pulse очищает разговор.</p>
+      <button id="iskraUnload" class="secondary" hidden>${t('Отключить модель','Disconnect model')}</button>
+      <p>${t('Модель может ошибаться. Её ответы не запускают команды.', 'Models can make mistakes. Their replies cannot run commands.')}</p>
+      <button id="iskraRename" class="quiet">${icon('note')}${t('Доступ → Имя помощника', 'Settings → Assistant name')}</button>
     </div>
     <div class="sk-center">
       <button id="iskraOrb">${sphere()}</button>
@@ -236,24 +295,30 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       <p id="iskraHint"></p>
     </div>
     <div class="sk-actions">
-      <button id="iskraTalk">${icon('mic')}Сказать</button>
-      <button id="iskraLive">${icon('audio')}Диалог</button>
-      <button id="iskraCut">${icon('mic')}Перебить</button>
-      <button id="iskraStop">${icon('stop')}Стоп</button>
+      <button id="iskraTalk">${icon('mic')}${t('Сказать','Speak')}</button>
+      <button id="iskraLive">${icon('audio')}${t('Диалог','Voice chat')}</button>
+      <button id="iskraCut">${icon('mic')}${t('Перебить','Interrupt')}</button>
+      <button id="iskraStop">${icon('stop')}${t('Стоп','Stop')}</button>
     </div>
-    <div id="iskraLog" role="log" aria-label="Разговор с Искрой" aria-live="polite" tabindex="0" hidden></div>
+    <button id="iskraStandby" hidden>${icon('audio')}<span></span></button>
+    <div id="iskraLog" role="log" aria-live="polite" tabindex="0" hidden></div>
     <div id="iskraExamples">${prompts.map(title => '<button>' + title + '</button>').join('')}</div>
     <form id="iskraAsk">
-      <input id="iskraText" autocomplete="off" maxlength="12000" placeholder="Напишите Искре…" aria-label="Сообщение Искре">
-      <button id="iskraSend" aria-label="Отправить">${icon('up')}</button>
+      <input id="iskraText" autocomplete="off" maxlength="12000" placeholder="${t('Ваше сообщение…', 'Type a message…')}" aria-label="${t('Сообщение', 'Message')}">
+      <button id="iskraSend" aria-label="${t('Отправить','Send')}">${icon('up')}</button>
     </form>
-    <p class="sk-privacy">${icon('shield')}<span>При выходе беседа исчезнет. Диктовку может обрабатывать внешний сервис.</span></p>`
+    <p class="sk-privacy">${icon('shield')}<span id="iskraPrivacy"></span></p>`
   root.replaceChildren(view)
   const get = id => view.querySelector('#iskra' + id)
   const log = get('Log'), input = get('Text'), picker = get('Picker').querySelector('input')
+  view.querySelector('h1').textContent = assistant
+  if ([...assistant].length > 12) view.querySelector('h1').className = 'sk-long'
+  log.setAttribute('aria-label', t('Беседа · ', 'Chat with ') + assistant)
+  if (isEN) input.placeholder = 'Message ' + assistant + '…'
+  get('Standby').querySelector('span').textContent = t('Ждать обращения «' + assistant + '»', 'Listen for “' + assistant + '”')
   const browserModel = window.LanguageModel
   const nativeModel = !!window.PulseAndroid
-  let chat = createDialogue(), model = null, fileModel = false, history = '', lastAnswer = ''
+  let chat = createDialogue(), model = chatModel || null, fileModel = false, history = '', lastAnswer = ''
   let availability = 'unavailable'
   let phase = 'idle', live = false, closed = false, revision = 0, controller
   let atBottom = true
@@ -263,42 +328,53 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   })
   resize?.observe(log)
 
+  function viaChat() { return !!model && model === chatModel }
   function mode() {
     const loading = phase === 'loading'
     const ready = availability === 'available', install = availability === 'downloadable'
     const available = ready || install || nativeModel
-    get('Mode').querySelector('span').textContent = model ? 'ИИ на устройстве'
-      : available ? 'Базовый · Подключить ИИ' : 'Базовый режим'
-    get('Availability').textContent = model ? 'Для свободной беседы подключена локальная модель.'
-      : available ? 'Для свободной беседы можно подключить модель на устройстве.' +
-        (nativeModel ? ' Выберите доверенный файл GGUF размером до 512 МБ. Файл остаётся на телефоне.' : '')
-      : availability === 'downloading' ? 'Браузер загружает модель. Попробуйте позже.'
-      : 'В этом браузере нет встроенной модели с поддержкой русского языка.'
+    get('Mode').querySelector('span').textContent = viaChat() ? t('ChatGPT · тариф', 'ChatGPT · plan')
+      : model ? t('ИИ на устройстве', 'On-device AI')
+      : available ? t('Базовый · Подключить ИИ', 'Basic · Enable AI') : t('Базовый режим', 'Basic mode')
+    get('Availability').textContent = viaChat()
+      ? t('Для ответов на вопросы Pulse отправляет текст в ваш ChatGPT. История ChatGPT управляется отдельно.',
+          'Pulse sends questions to your connected ChatGPT account. Your ChatGPT history is managed separately.')
+      : model ? t('Для свободной беседы подключена локальная модель.', 'An on-device model is ready for conversation.')
+      : available ? t('Для свободной беседы можно подключить модель на устройстве.', 'You can enable an on-device model for conversation.') +
+        (nativeModel ? t(' Выберите доверенный файл GGUF размером до 512 МБ. Файл остаётся на телефоне.', ' Choose a trusted GGUF file up to 512 MB. It stays on your phone.') : '')
+      : availability === 'downloading' ? t('Браузер загружает модель. Попробуйте позже.', 'Your browser is downloading a model. Try again later.')
+      : t('В этом браузере нет встроенной модели с поддержкой русского языка.', 'This browser has no built-in model with English support.')
+    get('Chat').hidden = loading || !connectChat || viaChat()
     get('Picker').hidden = loading || !!model || !nativeModel
     get('Model').hidden = loading || !!model || !(ready || install)
-    get('Model').textContent = ready ? 'Подключить ИИ браузера' : 'Загрузить ИИ браузера'
+    get('Model').textContent = ready ? t('Подключить ИИ браузера', 'Enable browser AI') : t('Загрузить ИИ браузера', 'Download browser AI')
     get('Unload').hidden = !model
+    get('Unload').textContent = viaChat() ? t('Базовый режим для этой беседы', 'Use basic mode for this chat') : t('Отключить модель', 'Disconnect model')
     if (phase === 'idle') {
-      get('Hint').textContent = model ? 'Свободная беседа с локальной моделью'
-        : 'Простые ответы и команды без ИИ'
+      get('Hint').textContent = viaChat() ? t('Текст вопросов отправляется в ChatGPT', 'Questions are sent to ChatGPT')
+        : model ? t('Свободная беседа с локальной моделью', 'Chat with an on-device model')
+        : t('Простые ответы и команды без ИИ', 'Basic replies and commands without AI')
     }
+    get('Privacy').textContent = viaChat() ? t('Диктовку может обрабатывать внешний сервис. История ChatGPT хранится отдельно.', 'A speech service may process your voice. ChatGPT manages its own history.') : t('При выходе беседа в Pulse исчезнет. Диктовку может обрабатывать внешний сервис.', 'Leaving clears this chat in Pulse. A speech service may process your voice.')
   }
 
   function state(next) {
     phase = view.dataset.phase = next
     view.dataset.live = String(live)
     const idle = next === 'idle'
-    get('State').textContent = idle && log.childElementCount ? 'Я на связи' : states[next][0]
+    get('State').textContent = idle && log.childElementCount ? t('Я на связи', 'Ready when you are') : states[next][0]
     get('Orb').setAttribute('aria-label', states[next][1])
     get('Talk').hidden = get('Live').hidden = !idle
     get('Cut').hidden = !['thinking','speaking'].includes(next)
     get('Stop').hidden = idle
-    get('Examples').hidden = !idle || !!log.childElementCount
+    get('Examples').hidden = !!log.childElementCount
+    get('Standby').hidden = typeof startStandby !== 'function'
+    get('Standby').disabled = !idle
     get('Clear').disabled = !log.childElementCount && !model && !input.value
     if (!idle) {
-      get('Hint').textContent = next === 'loading' ? 'Можно отменить в любой момент'
-        : live ? 'Диалог · микрофон включится после ответа'
-        : next === 'listening' ? 'Одна фраза' : 'Коснитесь сферы, чтобы перебить'
+      get('Hint').textContent = next === 'loading' ? t('Можно отменить в любой момент', 'You can cancel at any time')
+        : live ? t('Диалог · микрофон включится после ответа', 'Voice chat · Listening resumes after I reply')
+        : next === 'listening' ? t('Одна фраза', 'One phrase') : t('Коснитесь сферы, чтобы перебить', 'Tap the sphere to interrupt')
     }
     mode()
   }
@@ -311,10 +387,11 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   function stop() {
     revision++
     live = false
+    const interruptedFile = phase === 'thinking' && fileModel && controller
     controller?.abort()
     controller = null
     // Aborting a native inference terminates its worker and frees the weights.
-    if (phase === 'thinking' && fileModel) unload()
+    if (interruptedFile) unload()
     if (phase !== 'idle') stopVoice()
     state('idle')
   }
@@ -365,11 +442,11 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     if (closed || (document.hidden && !nativeModel) || model) return
     if (file) {
       if (!nativeModel || !/\.gguf$/i.test(file.name) || !file.size || file.size > 512 * 1024 * 1024) {
-        return notify('Нужен файл GGUF размером до 512 МБ.')
+        return notify(t('Нужен файл GGUF размером до 512 МБ.', 'Choose a GGUF file up to 512 MB.'))
       }
     } else {
       if (!['available', 'downloadable'].includes(availability)) return
-      if (!window.confirm('Подключить встроенную модель? Браузер может загрузить несколько гигабайт данных. Для загрузки лучше использовать Wi-Fi.')) return
+      if (!window.confirm(t('Подключить встроенную модель? Браузер может загрузить несколько гигабайт данных. Для загрузки лучше использовать Wi-Fi.', 'Enable the built-in model? Your browser may download several gigabytes. A Wi-Fi connection is recommended.'))) return
     }
     stop()
     panel(false)
@@ -382,25 +459,26 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       if (file) {
         const {loadGGUF} = await import('./gguf.js')
         if (!current(id)) return
-        session = await loadGGUF(file, {signal})
+        session = await loadGGUF(file, {signal, lang})
       } else {
         session = await browserModel.create({...languages, initialPrompts:[{role:'system',content:persona}], signal})
       }
       if (!current(id)) return await session.destroy()
       model = session
       fileModel = !!file
-      notify('Модель подключена. Доступна свободная беседа.')
+      notify(t('Модель подключена. Доступна свободная беседа.', 'The model is ready. You can start chatting.'))
     } catch {
-      if (current(id)) notify('Не удалось подключить модель. Доступен базовый режим.')
+      if (current(id)) notify(t('Не удалось подключить модель. Доступен базовый режим.', 'Couldn’t load the model. Basic mode is available.'))
     } finally {
       if (current(id)) { controller = null; state('idle') }
     }
   }
 
-  function message(text, user = false, task) {
+  function message(text, user = false, task, silent = false) {
     const row = document.createElement('div')
     row.className = user ? 'sk-user' : 'sk-answer'
-    row.setAttribute('aria-label', user ? 'Вы' : 'Искра')
+    row.setAttribute('aria-label', user ? t('Вы','You') : assistant)
+    if (silent) row.setAttribute('aria-live', 'off')
     row.textContent = text
     if (task) {
       const review = document.createElement('button')
@@ -427,43 +505,61 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     view.classList.add('sk-chat')
     log.append(row)
     while (log.childElementCount > 40) log.firstElementChild.remove()
-    atBottom = true
-    log.scrollTop = log.scrollHeight
+    // Start a long answer at its first line, keeping review buttons visible.
+    atBottom = user || !!task || row.offsetHeight <= log.clientHeight
+    log.scrollTop = atBottom ? log.scrollHeight : log.scrollHeight - row.offsetHeight - 8
   }
 
-  async function answer(text, spoken, id) {
+  async function answer(text, spoken, id, userInput = true) {
     if (!text.trim()) return stop()
-    get('Review')?.remove()
     let turn
     try {
-      turn = chat(text, {useModel:!!model, previousAnswer:lastAnswer})
+      turn = chat(text, {useModel:!!model, previousAnswer:lastAnswer, quick:userInput ? quick : undefined})
+      if (!current(id)) return
     } catch (error) {
       stop()
       return notify(error.message)
     }
+    if (turn.scrolled) {
+      // Appending messages here would reset the scroll position and bury the
+      // command card. Keep an explicitly started voice chat listening.
+      atBottom = false
+      if (!live) return stop()
+      await pause(300)
+      if (current(id)) hear(id)
+      return
+    }
+    get('Review')?.remove()
     message(text, true)
     if (turn.prompt) {
       state('thinking')
       controller = new AbortController()
       try {
-        const prompt = fileModel ? persona + '\n' + history + 'Пользователь: ' + turn.prompt : turn.prompt
+        const prompt = fileModel ? persona + '\n' + history + userLabel + ': ' + turn.prompt : turn.prompt
         const result = await model.prompt(prompt, {signal:controller.signal})
         if (!current(id)) return
-        guard(result)
-        if (!result.trim()) throw Error()
-        turn.answer = result.trim()
-        if (fileModel) history = 'Пользователь: ' + turn.prompt.slice(0,200) + '\nИскра: ' + result.slice(0,320) + '\n'
-      } catch {
+        if (typeof result !== 'string' || !result.trim()) throw Error()
+        if (!viaChat()) guard(result)
+        turn.answer = viaChat() ? result : result.trim()
+        if (fileModel) history = userLabel + ': ' + turn.prompt.slice(0,200) + '\n' + assistant + ': ' + result.slice(0,320) + '\n'
+      } catch (error) {
         if (!current(id)) return
+        const reason = typeof error?.userMessage === 'string' && error.userMessage.trim()
+        const errorText = viaChat()
+          ? (reason || t('Ответ из ChatGPT не получен.', 'No reply from ChatGPT.')) + t(' Включён базовый режим.', ' Switched to basic mode.')
+          : t('Не удалось получить ответ от модели. Включён базовый режим.', 'The model couldn’t reply. Switched to basic mode.')
         unload()
-        turn = {answer:'Не удалось получить ответ от модели. Включён базовый режим.', end:true}
+        turn = {answer:errorText, end:true}
       } finally {
         if (current(id)) controller = null
       }
     }
     if (turn.end || turn.task) live = false
     lastAnswer = turn.answer
-    message(turn.answer, false, turn.task)
+    // A provider reply is plain text, never a command. Apply speech limits
+    // here, including when a previously displayed reply is repeated aloud.
+    try { guard(turn.answer) } catch { turn.silent = true }
+    message(turn.answer, false, turn.task, turn.silent)
     if (!spoken || turn.silent) return stop()
     state('speaking')
     let ok = false
@@ -471,7 +567,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     if (!current(id)) return
     if (!ok) {
       stop()
-      return notify('Озвучивание недоступно. Ответ на экране.')
+      return notify(t('Озвучивание недоступно. Ответ на экране.', 'Voice output is unavailable. You can read the reply on screen.'))
     }
     if (!live) return stop()
     // Avoid feeding the end of the synthesised response into recognition.
@@ -489,7 +585,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       if (!current(id)) return
       stop()
       input.focus()
-      notify(error.message || 'Напишите сообщение или нажмите микрофон на клавиатуре.')
+      notify(error.message || t('Напишите сообщение или нажмите микрофон на клавиатуре.', 'Type a message or tap the microphone on your keyboard.'))
     }
   }
   function start(continuous) {
@@ -500,21 +596,41 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     live = continuous
     hear(revision)
   }
-  function send(text) {
+  function send(text, userInput = true) {
     if (closed || !text.trim()) return
     stop()
     panel(false)
     input.value = ''
-    answer(text, false, revision)
+    answer(text, false, revision, userInput)
   }
 
   get('Back').onclick = () => { cleanup(); back() }
   get('Clear').onclick = () => {
     stop()
-    if (window.confirm('Очистить беседу и отключить локальную модель?')) clear()
+    const question = viaChat() ? t('Очистить текст в Pulse и отключить модель для этой беседы? История в ChatGPT останется.', 'Clear the text in Pulse and switch to basic mode? This won’t change your ChatGPT history.')
+      : model ? t('Очистить беседу и отключить локальную модель?', 'Clear this chat and disconnect the on-device model?')
+      : t('Очистить беседу?', 'Clear this chat?')
+    if (window.confirm(question)) clear()
   }
   get('Mode').onclick = () => { stop(); panel(get('Info').hidden) }
   get('Model').onclick = () => connect()
+  get('Rename').onclick = () => {
+    if (closed) return
+    stop()
+    execute(t('Открой настройки', 'Open settings'))
+  }
+  get('Chat').onclick = () => {
+    if (closed || !connectChat) return
+    stop()
+    connectChat()
+  }
+  get('Standby').onclick = () => {
+    if (closed || !startStandby || phase !== 'idle') return
+    stop()
+    input.blur()
+    panel(false)
+    startStandby()
+  }
   picker.onchange = () => {
     const file = picker.files?.[0]
     picker.value = ''
@@ -523,7 +639,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   get('Unload').onclick = () => { stop(); unload(); state('idle'); panel(false) }
   get('Talk').onclick = () => start(false)
   get('Live').onclick = () => {
-    if (window.confirm('Начать диалог? После каждого голосового ответа микрофон включится снова. Нажмите «Стоп», чтобы закончить. Для проверки команд диалог остановится.')) start(true)
+    if (window.confirm(t('Начать диалог? После каждого голосового ответа микрофон включится снова. Нажмите «Стоп», чтобы закончить. Для проверки команд диалог остановится.', 'Start voice chat? The microphone will turn back on after each spoken reply. Tap Stop to finish. Voice chat pauses for command review.'))) start(true)
   }
   get('Stop').onclick = stop
   get('Cut').onclick = () => start(live)
@@ -534,7 +650,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     get('Clear').disabled = !input.value && !model && !log.childElementCount
   }
   get('Ask').onsubmit = event => { event.preventDefault(); send(input.value) }
-  get('Examples').querySelectorAll('button').forEach(button => button.onclick = () => send(button.textContent))
+  get('Examples').querySelectorAll('button').forEach(button => button.onclick = () => send(button.textContent, false))
   view.onkeydown = event => { if (event.key === 'Escape') { stop(); panel(false) } }
   state('idle')
   return cleanup

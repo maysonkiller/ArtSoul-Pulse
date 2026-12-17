@@ -6,11 +6,33 @@ here=$(cd "$(dirname "$0")" && pwd)
 www=${WWW:-$here/../www}
 tools=${BUILD_TOOLS:-${ANDROID_HOME:?set ANDROID_HOME}/build-tools/36.0.0}
 sdk=${ANDROID_JAR:-$ANDROID_HOME/platforms/android-36/android.jar}
-out=${1:-"$here/../../Pulse-Android.apk"}
+variant=offline
+if [[ "${CONNECTED:-0}" == 1 ]]; then variant=connected; fi
+out=${1:-"$here/../../Pulse-Android-$variant.apk"}
 build=$(mktemp -d)
 trap 'rm -rf -- "$build"' EXIT
-mkdir -p "$build"/{classes,dex,res/drawable-nodpi,assets}
+mkdir -p "$build"/{classes,dex,gen,res/drawable-nodpi,assets}
 cp -R "$here/res/." "$build/res"
+sources=("$here/$variant/OptionalConnections.java")
+for file in "$here"/*.java; do
+    case "$file" in
+      */ChatPlan*.java|*/VoiceReader*.java) [[ "$variant" == connected ]] || continue ;;
+    esac
+    sources+=("$file")
+done
+manifest="$build/AndroidManifest.xml"
+if [[ "$variant" == connected ]]; then
+    # Keep a distinct installation, data directory and camera authority.
+    sed -e 's/package="app.artsoul.pulse.preview"/package="app.artsoul.pulse.connected"/' \
+        -e 's/android:name="\./android:name="app.artsoul.pulse.preview./g' \
+        -e 's/preview.capture/connected.capture/' \
+        -e 's/label="ArtSoul Pulse"/label="Pulse Connected"/' \
+        -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.INTERNET" />' \
+        -e '/<provider/i\        <activity android:name="app.artsoul.pulse.preview.VoiceReaderActivity" android:process=":reader" android:exported="false" android:excludeFromRecents="true" />' \
+        "$here/AndroidManifest.xml" > "$manifest"
+else
+    cp "$here/AndroidManifest.xml" "$manifest"
+fi
 cp "$www/icon-512.png" "$build/res/drawable-nodpi/pulse.png"
 test -f "$www/index.html"
 for asset in "$www"/*; do
@@ -26,10 +48,10 @@ if [[ ! -s "$model_runtime" ]]; then
 fi
 cp "$model_runtime" "$build/assets/gguf.js"
 "$tools/aapt2" compile --dir "$build/res" -o "$build/resources.zip"
-"$tools/aapt2" link -I "$sdk" --manifest "$here/AndroidManifest.xml" -A "$build/assets" \
+"$tools/aapt2" link --custom-package app.artsoul.pulse.preview --java "$build/gen" -I "$sdk" --manifest "$manifest" -A "$build/assets" \
     -o "$build/unsigned.apk" "$build/resources.zip"
 java com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$sdk:$tools/core-lambda-stubs.jar" -Xlint:-options \
-    -encoding UTF-8 -d "$build/classes" "$here"/*.java
+    -encoding UTF-8 -d "$build/classes" "${sources[@]}" "$build/gen/app/artsoul/pulse/preview/R.java"
 "$tools/d8" --min-api 30 --lib "$sdk" --output "$build/dex" \
     "$build"/classes/app/artsoul/pulse/preview/*.class
 zip -qj "$build/unsigned.apk" "$build/dex/classes.dex"

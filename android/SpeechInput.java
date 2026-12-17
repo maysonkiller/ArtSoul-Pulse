@@ -29,13 +29,13 @@ final class SpeechInput {
         catch (RuntimeException unavailable) { return false; }
     }
 
-    static Intent request() {
+    static Intent request(NativeLanguage language) {
         return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.locale.toLanguageTag())
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Команда для Pulse");
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, language.text(R.string.voice_prompt));
     }
 
     static String first(ArrayList<String> matches) {
@@ -44,7 +44,7 @@ final class SpeechInput {
         return text != null && text.length() <= 4096 ? text : "";
     }
 
-    void start() {
+    void start(NativeLanguage language) {
         stop();
         try {
             SpeechRecognizer turn = SpeechRecognizer.createSpeechRecognizer(context);
@@ -71,7 +71,7 @@ final class SpeechInput {
                     finish(turn, code == SpeechRecognizer.ERROR_CLIENT ? null : "");
                 }
             });
-            turn.startListening(request());
+            turn.startListening(request(language));
             ui.postDelayed(() -> finish(turn, ""), 30000);
         } catch (SecurityException denied) {
             stop();

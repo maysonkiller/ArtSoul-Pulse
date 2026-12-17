@@ -10,6 +10,7 @@ final class VoiceInput {
     }
 
     private var stage: Stage = .idle
+    private var recognitionLocale = Locale(identifier: PulseLanguage.speechTag(nil))
     private var foreground = true
     private var id: UUID?
     private var result: ((String) -> Void)?
@@ -22,9 +23,18 @@ final class VoiceInput {
     private var silence: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
 
-    func start(completion: @escaping (String) -> Void) {
+    func start(locale requested: String? = nil, completion: @escaping (String) -> Void) {
         cancel()
         guard foreground else { completion(""); return }
+        if requested == "device" {
+            // Do not accept a replacement device locale from the web layer.
+            guard let selected = PulseLanguage.deviceSpeechLocale(
+                first: Locale.preferredLanguages.first, supported: SFSpeechRecognizer.supportedLocales()
+            ) else { completion(""); return }
+            recognitionLocale = selected
+        } else {
+            recognitionLocale = Locale(identifier: PulseLanguage.speechTag(requested))
+        }
         let token = UUID()
         id = token
         result = completion
@@ -88,7 +98,7 @@ final class VoiceInput {
     }
 
     private func record(_ token: UUID) throws {
-        guard let speech = SFSpeechRecognizer(locale: Locale(identifier: "ru-RU")), speech.isAvailable,
+        guard let speech = SFSpeechRecognizer(locale: recognitionLocale), speech.isAvailable,
               SFSpeechRecognizer.authorizationStatus() == .authorized,
               AVAudioApplication.shared.recordPermission == .granted else { finish(""); return }
 
@@ -112,7 +122,7 @@ final class VoiceInput {
         stream.requiresOnDeviceRecognition = speech.supportsOnDeviceRecognition
         stream.shouldReportPartialResults = true
         stream.taskHint = .dictation
-        stream.contextualStrings = ["Искра", "Пульс", "ArtSoul Pulse"]
+        stream.contextualStrings = PulseLanguage.context(for: recognitionLocale.identifier)
         recognizer = speech
         request = stream
         engine = capture

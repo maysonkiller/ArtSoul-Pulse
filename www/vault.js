@@ -1,4 +1,5 @@
 // Encrypted record with transactional compare-and-swap. No recoverable secret or server copy.
+import {t} from './locale.js'
 const utf8=new TextEncoder()
 const random=n=>crypto.getRandomValues(new Uint8Array(n))
 let db
@@ -28,7 +29,7 @@ function commit(before,record){
    else store.put(record,'data')
   }
   tx.oncomplete=()=>ok()
-  tx.onabort=()=>no(Error('Не удалось сохранить. Закройте другие вкладки и войдите снова.'))
+  tx.onabort=()=>no(Error(t('Не удалось сохранить. Закройте другие вкладки и войдите снова.','Could not save. Close other tabs and sign in again.')))
  })
 }
 async function derive(phrase,pin,salt){
@@ -39,10 +40,13 @@ async function derive(phrase,pin,salt){
    material,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
 }
 export async function access(phrase,pin,setup){
- if(phrase.trim().length<12||!/^\d{6}$/.test(pin))throw Error('Фраза от 12 символов и код из 6 цифр.')
+ if(phrase.trim().length<12||!/^\d{6}$/.test(pin))throw Error(t('Фраза от 12 символов и код из 6 цифр.','Use a passphrase of at least 12 characters and a 6-digit PIN.'))
  let record=await read()
- if(setup===!!record)throw Error('Хранилище изменилось. Обновите страницу.')
- if(record?.until>Date.now())throw Error('Пауза после ошибок. Повторите через '+Math.ceil((record.until-Date.now())/1000)+' с.')
+ if(setup===!!record)throw Error(t('Хранилище изменилось. Обновите страницу.','The vault has changed. Reload this page.'))
+ if(record?.until>Date.now()){
+  const seconds=Math.ceil((record.until-Date.now())/1000)
+  throw Error(t(`Пауза после ошибок. Повторите через ${seconds} с.`,`Too many attempts. Try again in ${seconds} s.`))
+ }
  const salt=record?.salt||random(16)
  const key=await derive(phrase,pin,salt)
  let items=[]
@@ -54,7 +58,7 @@ export async function access(phrase,pin,setup){
    const n=record.attempts+1
    const delay=n<3?0:Math.min(300,5*2**(n-3))
    await commit(record,{...record,attempts:n,revision:record.revision+1,until:Date.now()+1000*delay})
-   throw Error('Фраза или код не подошли.'+(delay?' Пауза '+delay+' с.':''))
+   throw Error(t('Фраза или код не подошли.','Incorrect passphrase or PIN.')+(delay?t(` Пауза ${delay} с.`,` Try again in ${delay} s.`):''))
   }
  }
  async function save(next){

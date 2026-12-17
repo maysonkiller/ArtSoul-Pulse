@@ -13,6 +13,7 @@ final class Gate: UIViewController {
     private var ready = false
     private let handlers = ["pickPhone", "pulseListen", "pulseStopListening"]
     private let speech = VoiceInput()
+    private var voiceTurn: VoiceTurn?
     private var pendingVoiceReset = false
     private var confirm: ((Bool) -> Void)?
     private var frameDownload: WKDownload?
@@ -34,13 +35,16 @@ final class Gate: UIViewController {
         let title = UILabel()
         title.text = "ArtSoul Pulse"
         title.font = .preferredFont(forTextStyle: .largeTitle)
-        status.text = "Подтвердите доступ на этом устройстве."
+        status.text = String(localized: "Verify your identity on this device.")
         status.numberOfLines = 0
         status.textAlignment = .center
         status.textColor = .secondaryLabel
-        button.setTitle("Разблокировать", for: .normal)
+        button.setTitle(String(localized: "Unlock"), for: .normal)
         button.addTarget(self, action: #selector(unlock), for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [title, status, button])
+        let settings = UIButton(type: .system)
+        settings.setTitle(String(localized: "Language and Permissions"), for: .normal)
+        settings.addTarget(self, action: #selector(openSettings), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [title, status, button, settings])
         stack.axis = .vertical
         stack.spacing = 20
         stack.alignment = .center
@@ -53,23 +57,33 @@ final class Gate: UIViewController {
         ])
     }
 
+    @objc private func openSettings() {
+        guard active, web == nil, context == nil,
+              let settings = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(settings, options: [:]) { [weak self] opened in
+            if !opened {
+                self?.status.text = String(localized: "Open Settings to change the language or permissions for ArtSoul Pulse.")
+            }
+        }
+    }
+
     @objc private func unlock() {
         guard active, web == nil, context == nil else { return }
         let auth = LAContext()
         guard auth.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
-            status.text = "Для входа нужен системный код блокировки устройства."
+            status.text = String(localized: "Set a device passcode to unlock Pulse.")
             return
         }
         context = auth
         button.isEnabled = false
-        auth.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Открыть задачи ArtSoul Pulse") {
+        auth.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Open your ArtSoul Pulse tasks")) {
             [weak self] success, _ in
             DispatchQueue.main.async {
                 guard let self, self.context === auth else { return }
                 self.context = nil
                 self.button.isEnabled = true
                 guard success else {
-                    self.status.text = "Вход отменён. Попробуйте ещё раз."
+                    self.status.text = String(localized: "Unlock cancelled. Try again.")
                     return
                 }
                 // During dismissal of the system prompt the scene may still be inactive.
@@ -85,19 +99,15 @@ final class Gate: UIViewController {
 
     func becameActive() {
         speech.becameActive()
-        if pendingVoiceReset {
-            pendingVoiceReset = false
-            send("pulse-voice", value: "")
-        }
+        if pendingVoiceReset { finishVoice("") }
         deliverSuggestion()
     }
 
-    func lock(_ message: String = "Подтвердите доступ на этом устройстве.") {
+    func lock(_ message: String = String(localized: "Verify your identity on this device.")) {
         context?.invalidate()
         context = nil
         ready = false
-        speech.cancel()
-        pendingVoiceReset = false
+        cancelVoice()
         let cancelDialog = confirm
         confirm = nil
         cancelDialog?(false)
@@ -118,6 +128,17 @@ final class Gate: UIViewController {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(Assets(), forURLScheme: Assets.scheme)
         for name in handlers { config.userContentController.add(self, name: name) }
+        // Only a two-value enum reaches JS. Leave navigator.language untouched.
+        let language = PulseLanguage.current.rawValue
+        let script = """
+        Object.defineProperties(window, {
+            PulseIOSLanguage: { value: '\(language)' },
+            PulseIOSVoiceTurns: { value: true }
+        });
+        """
+        config.userContentController.addUserScript(WKUserScript(
+            source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
@@ -128,19 +149,44 @@ final class Gate: UIViewController {
         browser.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         browser.scrollView.contentInsetAdjustmentBehavior = .never
         browser.isHidden = true
+        browser.accessibilityViewIsModal = true
         view.addSubview(browser)
         web = browser
         button.isEnabled = false
-        status.text = "Открываю локальное хранилище…"
+        status.text = String(localized: "Opening local storage…")
         browser.load(URLRequest(url: Assets.entry))
     }
 
     func deliverSuggestion() {
-        guard active, ready, let text = Inbox.shared.take() else { return }
-        send("gala-input", value: text)
+        guard active, ready, let web, web.url == Assets.entry, let item = Inbox.shared.take() else { return }
+        switch item {
+        case .review(let text):
+            send("gala-input", value: text)
+        case .companion:
+            // Navigation only. Starting the microphone always requires local consent.
+            web.evaluateJavaScript("window.dispatchEvent(new Event('pulse-talk'))", completionHandler: nil)
+        }
     }
 
-    private func send(_ event: String, value: String) {
+    private func cancelVoice() {
+        speech.cancel()
+        voiceTurn = nil
+        pendingVoiceReset = false
+    }
+
+    private func finishVoice(_ text: String) {
+        guard let turn = voiceTurn else { return }
+        guard active else {
+            pendingVoiceReset = true
+            return
+        }
+        pendingVoiceReset = false
+        voiceTurn = nil
+        // Capture the ID in the payload before crossing the asynchronous JS boundary.
+        send("pulse-voice", value: turn.detail(text))
+    }
+
+    private func send(_ event: String, value: Any) {
         guard ready, active, let web, web.url == Assets.entry else { return }
         web.callAsyncJavaScript(
             "window.dispatchEvent(new CustomEvent(eventName, {detail: value}));",
@@ -157,7 +203,7 @@ extension Gate: WKNavigationDelegate {
             [weak self, weak browser] value, _ in
             guard let self, let browser, self.web === browser else { return }
             guard value as? Bool == true else {
-                self.lock("Недоступно защищённое хранилище WebKit.")
+                self.lock(String(localized: "Secure WebKit storage is unavailable."))
                 return
             }
             self.ready = true
@@ -167,15 +213,15 @@ extension Gate: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ browser: WKWebView) {
-        if web === browser { lock("Сеанс прерван. Войдите снова.") }
+        if web === browser { lock(String(localized: "Session interrupted. Unlock again.")) }
     }
 
     func webView(_ browser: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if web === browser { lock("Ошибка загрузки. Войдите снова.") }
+        if web === browser { lock(String(localized: "Loading failed. Unlock again.")) }
     }
 
     func webView(_ browser: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if web === browser { lock("Не удалось открыть интерфейс приложения.") }
+        if web === browser { lock(String(localized: "Could not load the app interface.")) }
     }
 
     func webView(_ browser: WKWebView, navigationAction action: WKNavigationAction, didBecome download: WKDownload) {
@@ -192,6 +238,10 @@ extension Gate: WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard web === browser, let url = action.request.url else { decisionHandler(.cancel); return }
         if url == Assets.entry, action.targetFrame?.isMainFrame == true {
+            // A language change may reload the same URL. Stop the old turn first.
+            cancelVoice()
+            ready = false
+            browser.isHidden = true
             decisionHandler(.allow)
             return
         }
@@ -210,13 +260,13 @@ extension Gate: WKNavigationDelegate {
 
         // Even a synthetic click on a real link cannot confirm this native alert.
         let prompt = UIAlertController(title: link.title, message: link.recipient, preferredStyle: .alert)
-        prompt.addAction(UIAlertAction(title: "Отмена", style: .cancel))
-        prompt.addAction(UIAlertAction(title: "Открыть", style: .default) { [weak self, weak browser] _ in
+        prompt.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        prompt.addAction(UIAlertAction(title: String(localized: "Open"), style: .default) { [weak self, weak browser] _ in
             guard let self, let browser, self.web === browser, self.ready, self.active else { return }
             self.lock()
             UIApplication.shared.open(link.url, options: [:]) { [weak self] opened in
                 guard !opened, let self, self.web == nil else { return }
-                self.status.text = "iOS не смогла открыть ссылку. Проверьте доступность приложения."
+                self.status.text = String(localized: "iOS could not open this link. Check that the app is available.")
             }
         })
         present(prompt, animated: true)
@@ -228,28 +278,22 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
         guard ready, message.frameInfo.isMainFrame, let browser = web,
               message.webView === browser, browser.url == Assets.entry else { return }
         if message.name == "pulseStopListening" {
-            speech.cancel()
-            pendingVoiceReset = false
-            return
-        }
-        guard active, presentedViewController == nil else {
-            if message.name == "pulseListen" {
-                if active { send("pulse-voice", value: "") }
-                else { pendingVoiceReset = true }
-            }
+            if voiceTurn?.acceptsStop(message.body) == true { cancelVoice() }
             return
         }
         if message.name == "pulseListen" {
-            pendingVoiceReset = false
-            speech.start { [weak self, weak browser] text in
-                guard let self, let browser, self.web === browser, self.ready else { return }
-                if self.active { self.send("pulse-voice", value: text) }
-                else { self.pendingVoiceReset = true }
+            guard let turn = VoiceTurn(body: message.body) else { return }
+            cancelVoice()
+            voiceTurn = turn
+            guard active, presentedViewController == nil else { finishVoice(""); return }
+            speech.start(locale: turn.locale) { [weak self, weak browser] text in
+                guard let self, let browser, self.web === browser, self.ready, self.voiceTurn == turn else { return }
+                self.finishVoice(text)
             }
             return
         }
-        guard message.name == "pickPhone" else { return }
-        speech.cancel()
+        guard message.name == "pickPhone", active, presentedViewController == nil else { return }
+        cancelVoice()
         let picker = CNContactPickerViewController()
         picker.delegate = self
         picker.displayedPropertyKeys = [CNContactPhoneNumbersKey]
@@ -277,7 +321,7 @@ extension Gate: WKUIDelegate {
         }
         confirm = completionHandler
         let alert = UIAlertController(title: "ArtSoul Pulse", message: message, preferredStyle: .alert)
-        for (label, accepted) in [("Отмена", false), ("Продолжить", true)] {
+        for (label, accepted) in [(String(localized: "Cancel"), false), (String(localized: "Continue"), true)] {
             alert.addAction(UIAlertAction(title: label, style: accepted ? .default : .cancel) {
                 [weak self, weak browser] _ in
                 guard let self, let browser, self.web === browser else { return }

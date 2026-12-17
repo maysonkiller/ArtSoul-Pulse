@@ -154,3 +154,9 @@
   .pm-media .pm-header { gap: 8px }
   .pm-media .pm-title { font-size: 20px }
 }
+.pm-media .pm-round[aria-pressed="true"] { color: #0a0c11; background: var(--pm-accent) }
+.pm-media .pm-info .pm-details { flex: 1 }
+@media (max-width: 370px) {
+  .pm-media .pm-pager { gap: 5px }
+  .pm-media .pm-count { min-width: 52px }
+}

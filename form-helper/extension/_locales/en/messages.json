@@ -1,0 +1,53 @@
+{
+  "uiLang": {
+    "message": "en"
+  },
+  "name": {
+    "message": "Pulse · Forms"
+  },
+  "description": {
+    "message": "Review and fill empty fields in the current form with your approval."
+  },
+  "heading": {
+    "message": "Forms"
+  },
+  "paste": {
+    "message": "Paste JSON from Pulse"
+  },
+  "example": {
+    "message": "{\"site\":\"https://example.org/form\",\"fields\":{\"Name\":\"Anna\",\"City\":\"Warsaw\"}}"
+  },
+  "safety": {
+    "message": "Keep passwords, payment details and other secrets out of the form. Make sure the fields are visible on a trusted site."
+  },
+  "review": {
+    "message": "Review fields"
+  },
+  "verify": {
+    "message": "Check that this is the right page"
+  },
+  "warning": {
+    "message": "The site can read the values as soon as the fields are filled. Pulse never presses Submit."
+  },
+  "confirm": {
+    "message": "Fill fields"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "invalid": {
+    "message": "Check the JSON, labels and HTTPS address. Remove URL parameters and sensitive data."
+  },
+  "denied": {
+    "message": "Check the page address and the labels on visible, empty fields. Sensitive forms are blocked."
+  },
+  "cancelled": {
+    "message": "Cancelled. No fields changed."
+  },
+  "done": {
+    "message": "Fields filled. Review the form on the site before submitting."
+  },
+  "failed": {
+    "message": "Could not confirm the changes. Check the page and review the fields again."
+  }
+}

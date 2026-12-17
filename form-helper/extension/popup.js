@@ -2,6 +2,13 @@
 
 const api = globalThis.browser ?? globalThis.chrome;
 const byId = id => document.getElementById(id);
+const message = key => api.i18n.getMessage(key);
+document.documentElement.lang = message("uiLang");
+for (const node of document.querySelectorAll("[data-msg]")) {
+  node.textContent = message(node.dataset.msg);
+}
+byId("payload").placeholder = message("example");
+
 const allowed = new Set([
   "Имя", "Фамилия", "Город", "Тема", "Сообщение", "Название", "Организация",
   "Name", "City", "Subject", "Message", "First name", "Last name", "Organization",
@@ -134,7 +141,7 @@ byId("review").onclick = async event => {
   try {
     draft = readDraft(byId("payload").value);
   } catch {
-    return reset("Проверьте JSON, подписи и HTTPS-адрес без параметров. Удалите секретные данные.");
+    return reset(message("invalid"));
   }
   byId("review").disabled = byId("payload").disabled = true;
   try {
@@ -154,13 +161,13 @@ byId("review").onclick = async event => {
     byId("draft").hidden = true;
     byId("preview").hidden = false;
   } catch {
-    reset("Проверка не пройдена. Сверьте адрес, видимость и подписи пустых полей. Защищённые формы исключены.");
+    reset(message("denied"));
   } finally {
     byId("review").disabled = byId("payload").disabled = false;
   }
 };
 
-byId("cancel").onclick = () => reset("Отменено. Поля не изменены.");
+byId("cancel").onclick = () => reset(message("cancelled"));
 byId("confirm").onclick = async event => {
   if (!event.isTrusted || event.detail > 1 || !pending) return;
   const draft = pending;
@@ -168,10 +175,10 @@ byId("confirm").onclick = async event => {
   byId("confirm").disabled = byId("cancel").disabled = true;
   try {
     await checkForm(draft, true);
-    reset("Поля заполнены. Проверьте форму на сайте перед отправкой.");
+    reset(message("done"));
     byId("draft").hidden = true;
   } catch {
-    reset("Подтвердить заполнение не удалось. Проверьте страницу и повторите проверку.");
+    reset(message("failed"));
   } finally {
     byId("confirm").disabled = byId("cancel").disabled = false;
   }

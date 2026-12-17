@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "Pulse · Формы",
-  "description": "Проверка и заполнение пустых полей открытой формы с вашего согласия.",
-  "version": "0.1.0",
+  "default_locale": "en",
+  "name": "__MSG_name__",
+  "description": "__MSG_description__",
+  "version": "0.4.0",
   "permissions": ["activeTab", "scripting"],
   "action": {
-    "default_title": "Pulse · Формы",
+    "default_title": "__MSG_name__",
     "default_popup": "popup.html"
   },
   "browser_specific_settings": {

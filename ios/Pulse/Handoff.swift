@@ -13,7 +13,7 @@ struct Handoff {
         case "tel", "sms":
             let number = String(raw.dropFirst(4))
             guard Self.matches(number, #"^\+?[0-9]{7,15}$"#) else { return nil }
-            title = scheme == "tel" ? "Открыть номер для звонка?" : "Открыть «Сообщения»?"
+            title = scheme == "tel" ? String(localized: "Open this number in Phone?") : String(localized: "Open Messages?")
             recipient = number
             url = candidate
         case "mailto":
@@ -24,7 +24,7 @@ struct Handoff {
             guard Self.matches(local, #"^[A-Za-z0-9_+.-]{1,64}$"#),
                   !local.hasPrefix("."), !local.hasSuffix("."), !local.contains(".."),
                   Self.domainAllowed(domain), let mail = URL(string: "mailto:" + address) else { return nil }
-            title = "Открыть редактор письма?"
+            title = String(localized: "Open an email draft?")
             recipient = address
             url = mail
         case "https":
@@ -33,7 +33,7 @@ struct Handoff {
                   raw.dropFirst(8).prefix(while: { !"/?#".contains($0) }).lowercased() == host,
                   Self.pathAllowed(candidate, host: host)
             else { return nil }
-            title = "Открыть приложение или сайт?"
+            title = String(localized: "Open this app or website?")
             recipient = host
             url = candidate
         default:
@@ -76,12 +76,14 @@ struct Handoff {
         case ("x.com", "/intent/post", "text"):
             return value.unicodeScalars.count <= 280
         case ("www.google.com", "/search", "q"):
-            let prefix = "погода "
-            return value.hasPrefix(prefix) && searchAllowed(String(value.dropFirst(prefix.count)))
+            return ["погода ", "weather "].contains { prefix in
+                value.hasPrefix(prefix) && searchAllowed(String(value.dropFirst(prefix.count)))
+            }
         case ("maps.apple.com", "/", "q"),
              ("maps.apple.com", "/", "daddr"),
              ("podcasts.apple.com", "/search", "term"),
              ("ru.wikipedia.org", "/w/index.php", "search"),
+             ("en.wikipedia.org", "/w/index.php", "search"),
              ("music.apple.com", "/search", "term"),
              ("music.youtube.com", "/search", "q"),
              ("www.youtube.com", "/results", "search_query"):

@@ -18,19 +18,21 @@ final class SpeechOutput {
     private boolean ready;
     private String pendingId, pendingText;
     private int sequence;
+    private Locale language;
 
     SpeechOutput(Activity host, BiConsumer<String, Boolean> result) {
         this.host = host;
         this.result = result;
     }
 
-    void speak(String text, String id) {
+    void speak(String text, String id, Locale locale) {
         stop();
         if (id == null || id.length() > 128) return;
         if (text == null || text.trim().isEmpty() || text.length() > 1000) {
             result.accept(id, false);
             return;
         }
+        language = locale;
         pendingId = id;
         pendingText = text;
         final int request = ++sequence;
@@ -46,7 +48,7 @@ final class SpeechOutput {
     private void init(int status) {
         if (engine == null) return;
         try {
-            if (status == TextToSpeech.SUCCESS && engine.setLanguage(Locale.forLanguageTag("ru-RU")) >= 0) {
+            if (status == TextToSpeech.SUCCESS) {
                 engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String s) {}
                     @Override public void onError(String s) { dispatch(s, false); }
@@ -66,7 +68,7 @@ final class SpeechOutput {
     }
 
     private void play() {
-        if (engine.speak(pendingText, TextToSpeech.QUEUE_FLUSH, null,
+        if (engine.setLanguage(language) < 0 || engine.speak(pendingText, TextToSpeech.QUEUE_FLUSH, null,
                 Integer.toString(sequence)) != TextToSpeech.SUCCESS) finish(false);
     }
 

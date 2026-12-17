@@ -1,28 +1,28 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pulse · Формы</title>
+  <title data-msg="name">Pulse</title>
   <link rel="stylesheet" href="popup.css">
   <script defer src="popup.js"></script>
 </head>
 <body>
   <main>
-    <h1>Pulse <span>· Формы</span></h1>
+    <h1>Pulse <span>· <b data-msg="heading"></b></span></h1>
     <section id="draft">
-      <label for="payload">Вставьте JSON из Pulse</label>
-      <textarea id="payload" rows="6" maxlength="8000" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" placeholder='{"site":"https://example.org/form","fields":{"Имя":"Анна","Город":"Варшава"}}'></textarea>
-      <p>Без паролей, платёжных и других секретных данных. Откройте видимую часть формы на доверенном сайте.</p>
-      <button id="review">Проверить поля</button>
+      <label for="payload" data-msg="paste"></label>
+      <textarea id="payload" rows="6" maxlength="8000" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off"></textarea>
+      <p data-msg="safety"></p>
+      <button id="review" data-msg="review"></button>
     </section>
     <section id="preview" hidden>
-      <p>Убедитесь, что это нужная страница</p>
+      <p data-msg="verify"></p>
       <bdi id="url" dir="ltr"></bdi>
       <dl id="items"></dl>
-      <p>Сайт сможет прочитать данные сразу после заполнения. Pulse не нажимает «Отправить».</p>
-      <button id="confirm">Заполнить поля</button>
-      <button id="cancel">Отмена</button>
+      <p data-msg="warning"></p>
+      <button id="confirm" data-msg="confirm"></button>
+      <button id="cancel" data-msg="cancel"></button>
     </section>
     <div id="status" role="status"></div>
   </main>

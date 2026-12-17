@@ -18,6 +18,8 @@ final class HandoffTests: XCTestCase {
             ("https://maps.apple.com/?daddr=Lisbon", "maps.apple.com"),
             ("https://podcasts.apple.com/search?term=Jazz", "podcasts.apple.com"),
             ("https://ru.wikipedia.org/w/index.php?search=Jazz", "ru.wikipedia.org"),
+            ("https://en.wikipedia.org/w/index.php?search=Jazz", "en.wikipedia.org"),
+            ("https://www.google.com/search?q=weather%20London", "www.google.com"),
             ("https://translate.google.com/?sl=auto&tl=en&text=Jazz%20%26%20rock&op=translate", "translate.google.com"),
             ("https://www.google.com/search?q=%D0%BF%D0%BE%D0%B3%D0%BE%D0%B4%D0%B0%20Lisbon", "www.google.com"),
             ("https://t.me/Example_News", "t.me")
@@ -43,6 +45,7 @@ final class HandoffTests: XCTestCase {
             "https://translate.google.com/?sl=auto&tl=fr&text=Jazz&op=translate",
             "https://translate.google.com/?sl=auto&tl=en&text=Jazz&op=translate&text=extra",
             "https://translate.google.com/?text=Jazz", "https://www.google.com/search?q=arbitrary",
+            "https://en.wikipedia.org/w/index.php?action=edit", "https://www.google.com/search?q=weather%20",
             "https://t.me/share", "https://t.me/LoGin", "https://t.me/Example_News?start=123",
             "https://t.me/Example_News/123", "https://t.me/%73hare",
             "https://example.org:8080/", "https://xn--1xa.example.org/", "https://[::1]/"

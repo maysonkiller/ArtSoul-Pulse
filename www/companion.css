@@ -11,15 +11,21 @@
   gap:10px;
 }
 .sk-top {justify-content:space-between;text-align:center;margin-top:-3px}
-.sk-top h1 {font-size:1.55rem;margin:0 0 -3px;font-weight:650}
+.sk-top>div {min-width:0}
+.sk-top h1 {font-size:1.55rem;margin:0 0 -3px;font-weight:650;overflow-wrap:anywhere}
+.sk-top h1.sk-long {font-size:1.15rem;line-height:1.25}
+#iskraMode {margin:auto}
+#iskraClear, #iskraBack {flex:none}
 #iskraClear, #iskraBack {width:44px;background:#ffffff09;color:#c7d4ee;border:1px solid var(--sk-line);border-radius:50%}
 #iskraClear:disabled {opacity:.33}
 #iskraMode {min-height:36px;font-size:.84rem;color:var(--purple);padding:0 8px;gap:6px;letter-spacing:0}
 #iskraMode[aria-expanded=true] svg {transform:rotate(180deg)}
 #iskraInfo {padding:2px 15px;margin-top:8px;border-radius:20px;border:1px solid var(--sk-line);background:#121c2d}
 #iskraInfo p {font-size:.92rem;margin:12px 0}
-#iskraPicker {display:block;color:var(--mint)}
-#iskraPicker input {max-width:100%;font-size:.93rem}
+#iskraPicker {position:relative;display:block;padding:13px 10px;color:var(--mint);border:1px solid var(--sk-line);border-radius:16px;text-align:center;background:#142933}
+#iskraPicker:focus-within {outline:1px solid var(--mint)}
+#iskraPicker input {position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;padding:0;width:100%;height:100%;min-height:0}
+#iskraRename {color:var(--mint);margin:0 auto 6px}
 .sk-center {text-align:center}
 #iskraOrb {position:relative;margin:10px auto 6px;width:var(--sk-size);aspect-ratio:1;border-radius:50%;isolation:isolate}
 .sk-glass {position:absolute;inset:0;pointer-events:none}
@@ -59,7 +65,14 @@
 #iskraLive {color:#e2d9ff;background:#282545;border:1px solid #b4a1f640}
 #iskraStop {color:#ffd5dd;background:#421e31;border:1px solid #f17e9d55}
 #iskraStop svg {fill:currentColor}
+.iskra[data-standby=true] {--sk-extra:44px}
+#iskraStandby {color:#b4cced;font-weight:500;letter-spacing:0;font-size:.88rem;margin:0 auto;padding:0 10px;max-width:100%}
+#iskraStandby span {overflow-wrap:anywhere}
+#iskraStandby svg {width:17px;color:var(--mint)}
+#iskraStandby:not([hidden]) + #iskraLog {margin-top:0}
+.iskra:not([data-phase=idle]) #iskraExamples {visibility:hidden}
 #iskraExamples {flex-wrap:wrap;justify-content:center;margin:clamp(16px,3.8vh,35px) auto 15px;gap:6px}
+.iskra[data-standby=true] #iskraExamples {margin-top:8px}
 #iskraExamples button {font-size:.84rem;color:#c1cde0;background:#ffffff06;padding:5px 11px;border:1px solid var(--sk-line);border-radius:24px;font-weight:500;min-height:42px}
 #iskraAsk {background:var(--sk-surface);border:1px solid #3b4860;padding:5px;gap:5px;border-radius:27px;margin-top:15px}
 #iskraAsk:focus-within {outline:1px solid var(--mint)}
@@ -77,8 +90,8 @@
   margin:16px auto 0;
   border-top:1px solid var(--sk-line);
   padding:0 5px;
-  max-height:clamp(175px,calc(100vh - var(--sk-size) - 485px),490px);
-  max-height:clamp(175px,calc(100dvh - var(--sk-size) - 485px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),490px);
+  max-height:clamp(165px,calc(100vh - var(--sk-size) - 485px - var(--sk-extra,0px)),490px);
+  max-height:clamp(165px,calc(100dvh - var(--sk-size) - 485px - var(--sk-extra,0px) - env(safe-area-inset-top) - env(safe-area-inset-bottom)),490px);
   overflow:auto;
   overscroll-behavior:contain;
   scrollbar-width:thin;
@@ -95,13 +108,14 @@
 }
 @media (max-width:355px) {
   #iskraExamples button:nth-child(2) {display:none}
+  #iskraMode {font-size:.78rem;padding-inline:0}
 }
 @media (max-height:790px) {
   .iskra {--sk-size:min(50vw,23vh)}
   .sk-chat .sk-center {display:grid;grid-template-columns:90px 1fr;align-items:end;text-align:left;gap:0 8px;margin-bottom:7px}
   .sk-chat #iskraHint {margin:2px 0 0;align-self:start;text-wrap:pretty}
   .sk-chat #iskraOrb {grid-row:span 2;width:88px;margin:0}
-  .sk-chat #iskraLog {max-height:clamp(145px,calc(100vh - 510px),300px)}
+  .sk-chat #iskraLog {max-height:clamp(145px,calc(100vh - 510px - var(--sk-extra,0px)),300px)}
   #iskraExamples {margin:15px auto 10px}
   #iskraOrb {margin:0 auto}
 }
@@ -113,6 +127,7 @@
   .sk-privacy {margin-top:8px;font-size:.76rem}
   #iskraAsk {margin-top:10px}
   #iskraExamples {margin-top:10px}
+  .iskra[data-standby=true] #iskraExamples {display:none}
 }
 @media (max-height:590px) {
   #iskraExamples {display:none}

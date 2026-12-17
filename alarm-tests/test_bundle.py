@@ -15,7 +15,23 @@ window.shared = "Будильник на 07:10";
 window.utterances = [];
 window.intents = [];
 window.dictation = "Разбуди меня в семь утра";
+window.bg = {available:true, active:false, until:0, reason:'idle'};
 window.PulseAndroid = {
+  deviceLocale(){ return navigator.language; },
+  setLanguage(value){ window.nativeLanguage=value; },
+  media(command){ intents.push(['media',command]); return true; },
+  openMusic(kind,query){ intents.push(['search',kind,query]); },
+  openApp(label){ intents.push(['app',label]); },
+  backgroundState(){ return JSON.stringify(window.bg); },
+  startBackground(name,minutes){
+    intents.push(['background',name,minutes]);
+    window.bg={available:true,active:true,until:Date.now()+minutes*60000,reason:'listening'};
+    window.dispatchEvent(new CustomEvent("pulse-background",{detail:bg}));
+  },
+  stopBackground(){
+    window.bg={available:true,active:false,until:0,reason:'stopped'};
+    window.dispatchEvent(new CustomEvent("pulse-background",{detail:bg}));
+  },
   takeSharedText(){ const text = window.shared; window.shared = ""; return text; },
   listen() { window.dispatchEvent(new CustomEvent("pulse-voice", {detail:window.dictation})); },
   stopListening() {},
@@ -133,9 +149,65 @@ def run(path, www):
                 page.click('#alarm-back')
                 page.wait_for_selector('#command')
             page.close()
+        page = browser.new_page(viewport={"width":360,"height":740}, is_mobile=True, locale="en-GB")
+        page.route("**/*", reply)
+        page.set_default_timeout(4000)
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.add_init_script(MOCK + """
+           window.shared = "";
+           window.dictation = "Wake me up at 7 AM";
+        """)
+        connected = b"PulseChatPlan" in apk.read("classes.dex")
+        if connected:
+            page.add_init_script("""
+                window.PulseChatPlan = {
+                  status(){ return JSON.stringify({state:"offline",registered:false,signedIn:false}) }
+                };
+                window.PulseReader = {openReader(url){ intents.push(["reader",url]) }};
+            """)
+        page.goto(ORIGIN + "/index.html")
+        page.wait_for_selector("#command")
+        assert page.evaluate("window.nativeLanguage") == "en"
+        page.click("#speak")
+        assert page.input_value("#alarm-time") == "07:00"
+        page.click("#alarm-back")
+        page.click("#tab-shield")
+        assert page.is_visible("#planPanel") == connected
+        page.fill("#assistantName", "Jarvis")
+        page.click("#prefsSave")
+        assert page.evaluate("intents") == []
+        page.click("#bgStart")
+        assert page.evaluate("intents.at(-1)") == ["background","Jarvis",15]
+        assert page.is_visible("#bgStop")
+        page.click("#bgStop")
+        assert not page.evaluate("window.bg.active")
+        page.click("#tab-home")
+        page.evaluate('window.dictation="Jarvis, next track"')
+        page.click("#speak")
+        assert page.evaluate("intents.at(-1)") == ["media","next"]
+        page.evaluate('window.dictation="Open app Gallery"')
+        page.click("#speak")
+        assert page.evaluate("intents.at(-1)") == ["app","Gallery"]
+        page.evaluate('window.dictation="Jarvis, play song Aurora"')
+        page.click("#standby")
+        page.wait_for_function('intents.at(-1)[0] === "search"')
+        assert page.evaluate("intents.at(-1)") == ["search","music","Aurora"]
+        page.fill("#command", "https://en.wikipedia.org/wiki/Paris")
+        page.click("#go")
+        page.click("#prepare")
+        assert not page.locator("#read-voice").count()
+        page.click("#allow")
+        assert page.is_visible("#read-voice") == connected
+        assert page.evaluate("intents.at(-1)") == ["search","music","Aurora"]
+        if connected:
+            page.click("#read-voice")
+            assert page.evaluate("intents.at(-1)") == ["reader","https://en.wikipedia.org/wiki/Paris"]
+            assert page.is_disabled("#read-voice")
+        page.close()
         browser.close()
         assert not errors, errors
-        print("PASS: packaged web UI, shared text, mocked voice and contact events, countdown, DST, dates, expiry, browser preview, lock")
+        print("PASS: packaged web UI, shared text, mocked voice and contact events, countdown, DST, dates, expiry, browser preview, lock, RU/EN, background controls, app and music handoffs")
 
 
 if __name__ == '__main__':

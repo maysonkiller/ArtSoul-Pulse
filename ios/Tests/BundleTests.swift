@@ -58,9 +58,15 @@ final class BundleTests: XCTestCase {
     @MainActor
     func testOnlyLatestProposalIsReadOnce() {
         let inbox = Inbox()
-        inbox.offer("Заметка первая")
-        inbox.offer("Заметка вторая")
-        XCTAssertEqual(inbox.take(), "Заметка вторая")
+        inbox.offer(.review("First note"))
+        inbox.offer(.review("Заметка вторая"))
+        XCTAssertEqual(inbox.take(), .review("Заметка вторая"))
+        XCTAssertNil(inbox.take())
+        inbox.offer(.companion)
+        XCTAssertEqual(inbox.take(), .companion)
+        XCTAssertNil(inbox.take())
+        inbox.offer(.review("Expired"))
+        XCTAssertNil(inbox.take(at: .now + .seconds(91)))
         XCTAssertNil(inbox.take())
     }
 }

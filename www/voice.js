@@ -1,19 +1,24 @@
+import {deviceVoice,speechTag} from './phrases.js'
+import {locale,t} from './locale.js'
 // A single owner for speech input and output. A closed screen cannot receive
 // a late result. Recognition may use the system provider's online service.
 export function createVoice(host = window) {
   let cancel, asked = false, serial = 0
   const stopVoice = () => cancel?.()
-  const fallback = 'Нажмите микрофон клавиатуры для диктовки.'
-  function listen() {
+  const fallback = t('Нажмите микрофон клавиатуры для диктовки.','Use the microphone on your keyboard to dictate.')
+  function listen(authorized=false) {
     stopVoice()
     const ios = host.webkit?.messageHandlers
+    const id=crypto.randomUUID(), useDevice=deviceVoice()
+    const requested=useDevice?'device':locale
     const android = host.PulseAndroid || (ios?.pulseListen && {
-      listen: () => ios.pulseListen.postMessage(null),
-      stopListening: () => ios.pulseStopListening.postMessage(null)
+      listen: () => ios.pulseListen.postMessage(requested),
+      listenTurn: host.PulseIOSVoiceTurns ? ()=>ios.pulseListen.postMessage({id,locale:requested}):undefined,
+      stopListening: () => ios.pulseStopListening.postMessage(host.PulseIOSVoiceTurns ? {id} : null)
     })
     const Voice = host.SpeechRecognition || host.webkitSpeechRecognition
     if (!android?.listen && !Voice) return Promise.reject(Error(fallback))
-    if (!asked && !globalThis.confirm('Сервис распознавания может обрабатывать голос вне телефона. Не диктуйте секреты. Разрешить диктовку до блокировки Pulse?')) return Promise.resolve('')
+    if (!asked && !authorized && !globalThis.confirm(t('Сервис распознавания может обрабатывать голос вне телефона. Не диктуйте секреты. Разрешить диктовку до блокировки Pulse?','Your speech provider may process audio outside this phone. Do not speak secrets. Allow dictation until Pulse locks?'))) return Promise.resolve('')
     asked = true
     return new Promise((resolve, reject) => {
       let rec, timer, done = false
@@ -31,22 +36,28 @@ export function createVoice(host = window) {
         if (err) reject(Error(err))
         else resolve(typeof text === 'string' ? text.trim() : '')
       }
-      const onVoice = ev => finish(ev.detail)
+      const onVoice = ev => {
+        if(android?.listenTurn){
+          if(ev.detail?.id===id)finish(ev.detail.text)
+        }else if(typeof ev.detail==='string')finish(ev.detail)
+      }
       cancel = () => finish('', null, true)
-      timer = setTimeout(() => finish('', 'Время ожидания истекло. Попробуйте ещё раз.', true), 35000)
+      timer = setTimeout(() => finish('', t('Время ожидания истекло. Попробуйте ещё раз.','Timed out. Please try again.'), true), 35000)
       try {
         if (android?.listen) {
           host.addEventListener('pulse-voice', onVoice)
-          android.listen()
+          if(android.listenTurn)android.listenTurn(id,useDevice)
+          else if(useDevice&&android.listenDevice)android.listenDevice()
+          else android.listen()
         } else {
           rec = new Voice()
-          rec.lang = 'ru-RU'
+          rec.lang = speechTag()
           rec.continuous = rec.interimResults = false
           rec.onresult = event => finish(event.results?.[0]?.[0]?.transcript)
           rec.onend = () => finish('')
           rec.onerror = event => {
             if (['no-speech','aborted'].includes(event.error)) finish('')
-            else finish('', event.error === 'not-allowed' ? 'Проверьте доступ к микрофону в настройках.' : fallback)
+            else finish('', event.error === 'not-allowed' ? t('Проверьте доступ к микрофону в настройках.','Check microphone access in Settings.') : fallback)
           }
           rec.start()
         }
@@ -81,7 +92,7 @@ export function createVoice(host = window) {
           android.speak(text, id)
         } else if (host.speechSynthesis && host.SpeechSynthesisUtterance) {
           u = new host.SpeechSynthesisUtterance(text)
-          u.lang = 'ru-RU'
+          u.lang = locale
           u.onend = () => finish(true)
           u.onerror = () => finish(false)
           host.speechSynthesis.speak(u)

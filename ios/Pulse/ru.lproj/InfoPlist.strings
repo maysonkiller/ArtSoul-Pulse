@@ -1,0 +1,5 @@
+"NSFaceIDUsageDescription" = "Подтвердите доступ к локальным задачам ArtSoul Pulse.";
+"NSCameraUsageDescription" = "Камера нужна для фото или видео, когда вы сами выбираете съёмку.";
+"NSMicrophoneUsageDescription" = "Микрофон нужен для голосовых команд, беседы с Искрой и звука при съёмке видео.";
+"NSSpeechRecognitionUsageDescription" = "Речь распознаётся на языке приложения, а для личных команд можно использовать первый язык в настройках iOS. Если локальное распознавание недоступно, звук может обрабатывать Apple.";
+"NSPhotoLibraryUsageDescription" = "Выберите фото или видео для задачи в ArtSoul Pulse.";

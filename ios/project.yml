@@ -1,6 +1,6 @@
 name: Pulse
 options:
-  developmentLanguage: ru
+  developmentLanguage: en
   deploymentTarget:
     iOS: "17.0"
 targets:
@@ -16,8 +16,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.artsoul.pulse.preview
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.3.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: "4"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -25,11 +25,12 @@ targets:
       path: Pulse/Info.plist
       properties:
         CFBundleDisplayName: ArtSoul Pulse
-        NSFaceIDUsageDescription: Подтвердите доступ к локальным задачам ArtSoul Pulse.
-        NSCameraUsageDescription: Камера нужна для фото или видео, когда вы сами выбираете съёмку.
-        NSMicrophoneUsageDescription: Микрофон нужен для вашей голосовой команды в Pulse или беседы с Искрой и для звука при съёмке видео.
-        NSSpeechRecognitionUsageDescription: По вашей просьбе iOS распознаёт русскую речь. Если локальное распознавание недоступно, звук может обрабатываться сервисом Apple.
-        NSPhotoLibraryUsageDescription: Выберите фото или видео для задачи в ArtSoul Pulse.
+        CFBundleLocalizations: [en, ru]
+        NSFaceIDUsageDescription: Verify your identity to open your ArtSoul Pulse tasks.
+        NSCameraUsageDescription: Use the camera when you choose to take a photo or record a video.
+        NSMicrophoneUsageDescription: Use the microphone for voice commands, conversations with Iskra and audio in videos you record.
+        NSSpeechRecognitionUsageDescription: Transcribe speech in the app language or use your first iOS language for personal commands. Apple may process audio when on-device recognition is unavailable.
+        NSPhotoLibraryUsageDescription: Choose photos or videos for your ArtSoul Pulse task.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations: {}

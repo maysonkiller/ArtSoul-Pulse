@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {setTimeout as wait} from 'node:timers/promises'
 import {JSDOM} from 'jsdom'
 import {createDialogue, mountCompanion} from '../www/companion.js'
+import {quick} from '../www/controls.js'
 
 const chat = createDialogue()
 assert.match(chat('Привет!').answer, /Искра/)
@@ -37,6 +38,10 @@ for (const [command, title] of [
 assert.throws(() => chat('Сохрани пароль 98765', {useModel:true}))
 assert.throws(() => chat('А'.repeat(12001)))
 assert.ok(chat('Стоп').end)
+const prior = chat('Что послушать?').answer
+assert.equal(chat('Искра, повтори, пожалуйста!', {quick:() => assert.fail('Unexpected player command')}).answer, prior)
+assert.equal(chat('Расслабиться').answer.includes('джаз'), true)
+assert.equal(chat('Повтори трек', {quick:() => 'Сначала'}).answer, 'Сначала')
 
 const {window} = new JSDOM('<main></main>', {pretendToBeVisual:true,url:'https://pulse.example/'})
 globalThis.window = window
@@ -52,7 +57,7 @@ const review = () => $('#iskraReview')
 const later = () => new Promise(resolve => setImmediate(resolve))
 let mic, tts, count = 0, spoken = [], commands = [], errors = [], stopped = 0
 const mount = () => mountCompanion($('main'), {
-  back(){}, notify:text => errors.push(text), execute:text => commands.push(text),
+  back(){}, notify:text => errors.push(text), execute:text => commands.push(text), quick,
   listen:() => new Promise((resolve, reject) => { count++; mic = {resolve,reject} }),
   speak:text => new Promise(resolve => { spoken.push(text); tts = resolve }),
   stopVoice:() => { stopped++ }
@@ -72,8 +77,25 @@ send('Меня зовут Ольга')
 send('Как меня зовут?')
 assert.match($('#iskraLog').lastChild.textContent, /Ольга/)
 assert.deepEqual(spoken, [])
+const log = $('#iskraLog')
+let scrollPosition = 900
+Object.defineProperties(log, {
+  clientHeight: {value:100}, scrollHeight: {value:1000},
+  scrollTop: {get:() => scrollPosition, set:value => {scrollPosition = Math.min(value, 900)}}
+})
+log.scrollTo = ({top}) => { scrollPosition = top }
+const initialLength = log.childElementCount
+send('Прокрути вверх')
+assert.equal(scrollPosition, 830)
+assert.equal(log.childElementCount, initialLength)
+send('Повтори')
+assert.match(log.lastChild.textContent, /Ольга/)
 send('Открой YouTube')
 assert.ok(review())
+const currentCard = review()
+send('Прокрути вверх')
+assert.equal(review(), currentCard)
+assert.equal(scrollPosition, 830)
 assert.deepEqual(commands, [])
 const stale = review()
 send('Сколько времени?')
