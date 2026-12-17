@@ -16,10 +16,17 @@ final class BundleTests: XCTestCase {
         }
         let browser = WKWebView(frame: .zero, configuration: config)
         browser.navigationDelegate = delegate
-        browser.load(URLRequest(url: Assets.entry))
-        await fulfillment(of: [delegate.finished], timeout: 15)
+        // WebKit starts several processes on the first simulator launch.
+        // Never probe about:blank if startup is delayed or navigation fails.
+        _ = try XCTUnwrap(browser.load(URLRequest(url: Assets.entry)))
+        await fulfillment(of: [delegate.finished], timeout: 60)
+        guard delegate.loaded else { return }
+        guard browser.url == Assets.entry else {
+            return XCTFail("The bundled page did not finish at the local origin.")
+        }
         let script = """
-            if (!window.isSecureContext || !window.crypto?.subtle) throw Error('WebKit context or Web Crypto unavailable');
+            if (!window.isSecureContext) throw Error('The local WebKit origin is not a secure context');
+            if (!window.crypto?.subtle) throw Error('Web Crypto is unavailable on the local origin');
             const key = await crypto.subtle.generateKey({name:'AES-GCM',length:256}, false, ['encrypt']);
             await crypto.subtle.encrypt({name:'AES-GCM',iv:crypto.getRandomValues(new Uint8Array(12))}, key, new Uint8Array(4));
             await new Promise((resolve, reject) => {
@@ -97,14 +104,40 @@ final class BundleTests: XCTestCase {
     }
 }
 
+@MainActor
 private final class PageLoad: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         XCTFail("No native action should run on page load.")
     }
 
     let finished = XCTestExpectation(description: "Local shell loaded")
+    private(set) var loaded = false
+    private var settled = false
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !settled else { return }
+        settled = true
+        loaded = true
+        finished.fulfill()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        fail("Navigation failed", error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        fail("Could not start local navigation", error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        fail("WebKit terminated while loading the local app", nil)
+    }
+
+    private func fail(_ message: String, _ error: Error?) {
+        guard !settled else { return }
+        settled = true
+        let code = error.map { " (code \(($0 as NSError).code))" } ?? ""
+        XCTFail(message + code)
         finished.fulfill()
     }
 }
