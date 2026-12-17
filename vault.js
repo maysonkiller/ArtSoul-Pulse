@@ -38,9 +38,9 @@ function change(name,edit){
   tx.onabort=()=>no(Error(t('Не удалось сохранить. Закройте другие вкладки и войдите снова.','Could not save. Close other tabs and sign in again.')))
  })
 }
-function commit(name,before,record){
+function commit(name,before,record,active){
  return change(name,(store,prior,tx)=>{
-  if(prior?.revision!==before?.revision)tx.abort()
+  if((active&&active()!==true)||prior?.revision!==before?.revision)tx.abort()
   else store.put(record,name)
  })
 }
@@ -95,15 +95,28 @@ function trustCheck(profile,trust,tagger){
 }
 function opened(profile,record,key,items,trust,tagger){
  const name=slot(profile)
- async function save(next){
+ async function save(next,active){
   const before=record
   const iv=random(12)
   const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,utf8.encode(JSON.stringify(next)))
   const updated={salt:record.salt,iv,cipher,attempts:0,until:0,revision:(before.revision||0)+1}
-  await commit(name,before.revision?before:undefined,updated)
+  await commit(name,before.revision?before:undefined,updated,active)
   record=updated
  }
- return {items,save,trustId:trust?.id,check:trustCheck(profile,trust,tagger)}
+ // An acknowledgement requires an authenticated read from IndexedDB. A
+ // concurrent edit, even in a different tab, invalidates the snapshot.
+ async function verifyNote({id,value,created}){
+  const stored=await read(name)
+  if(!stored||stored.revision!==record.revision)return false
+  const snapshot=await decode(stored,key)
+  if(!Array.isArray(snapshot))return false
+  const matches=snapshot.filter(item=>item?.id===id)
+  const note=matches[0]
+  return matches.length===1&&note.kind==='note'&&note.state==='saved'&&
+   note.value===value&&note.created===created&&
+   (await read(name))?.revision===stored.revision&&record.revision===stored.revision
+ }
+ return {items,save,verifyNote,trustId:trust?.id,check:trustCheck(profile,trust,tagger)}
 }
 export async function resume(profile,tagger){
  const name=slot(profile)
