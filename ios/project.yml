@@ -17,7 +17,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.artsoul.pulse.preview
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.6.0"
-        CURRENT_PROJECT_VERSION: "6"
+        CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -28,6 +28,7 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleLocalizations: [en, ru]
+        LSApplicationQueriesSchemes: [tel]
         NSAlarmKitUsageDescription: Schedule one-time Pulse alarms after you review the date and time.
         NSFaceIDUsageDescription: Verify your identity to open your ArtSoul Pulse tasks.
         NSCameraUsageDescription: Use the camera when you choose to take a photo or record a video.

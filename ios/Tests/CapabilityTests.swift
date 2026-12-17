@@ -43,6 +43,7 @@ final class CapabilityTests: XCTestCase {
         XCTAssertEqual(PulsePermission.alarm, alarm)
         if pulseAlarmStore() == nil { XCTAssertEqual(alarm, .unavailable) }
         XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "NSContactsUsageDescription"))
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "LSApplicationQueriesSchemes") as? [String], ["tel"])
     }
 
     func testAskOnlyForMissingVoiceAccess() {
