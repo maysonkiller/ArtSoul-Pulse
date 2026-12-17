@@ -3,7 +3,8 @@ import {phraseMarkup,bindPhrases} from './phrases.js'
 import {quick,createStandby} from './controls.js'
 import {createPlanModel,planStatus} from './plan.js'
 import {normalizeRequest,isOpenRequest,isStructuredRequest,telegramSearch,readerAllowed,labels,validate,interpret,href,uuid7,screenFor,guard} from './core.js'
-import {mountAlarm,anchorAlarm,alarmFromLink} from './alarm.js'
+import {takeHandoff,appURL,fromFragment,verifySite} from './handoff.js'
+import {mountAlarm,anchorAlarm,alarmFromLink,handoffAlarm,mountScheduled} from './alarm.js'
 import {mountCompanion} from './companion.js'
 import {attachLocalSpeech,modelPanel} from './local-listen.js'
 import {mountMicTest} from './mic-test.js'
@@ -22,6 +23,49 @@ const main=$('main'),nav=$('nav'),header=$('header')
 const android=window.PulseAndroid
 const native=android||window.webkit?.messageHandlers?.pickPhone
 const queueEnabled=!native&&!staticMode
+const hosted=staticMode&&!native&&document.querySelector('meta[name="pulse-account"]')?.content||''
+const loginTarget=staticMode&&!native&&document.querySelector('meta[name="pulse-login"]')?.content||''
+const webLogin=/^https:\/\/[a-z\d.-]+\.chatgpt\.site\/$/.test(loginTarget)?loginTarget:''
+let siteOK=true,siteCheck=0,reviewId=''
+const webExit=()=>'<a id="web-exit" href="/signout-with-chatgpt" target="_top" class="secondary">'+tr('Выйти из аккаунта на сайте','Sign out of this site')+'</a>'
+function bindExit(){
+ const a=$('#web-exit')
+ if(!a||!hosted)return
+ a.onclick=async ev=>{
+  ev.preventDefault()
+  const url=a.href
+  siteCheck++;siteOK=false
+  const old=profile
+  lock()
+  try{await forgetTrust(old)}finally{location.replace(url)}
+ }
+}
+async function recheckSite(){
+ if(!hosted||document.hidden||!siteOK)return
+ const seq=++siteCheck
+ const ok=await verifySite(hosted)
+ if(seq!==siteCheck||document.hidden)return
+ if(ok){if(pausedTrust)tryResume();return}
+ siteOK=false
+ lock()
+ await forgetTrust(profile).catch(()=>{})
+ render('<h1>'+tr('Проверьте вход','Check sign-in')+'</h1><p>'+tr('Сеанс изменился или связь потеряна. Войдите снова.','Your session changed or the connection was lost. Sign in again.')+'</p><a class="primary" href="/" target="_top">'+tr('Проверить аккаунт','Check account')+'</a>')
+}
+if(hosted)setInterval(recheckSite,60000)
+function openInstalled(data){
+ const link=appURL(data)
+ if(link&&!native&&vault&&sameAccount())location.assign(link)
+}
+function handleHandoff(){
+ if(!vault||!native||document.hidden||!sameAccount())return false
+ const draft=takeHandoff(window)
+ if(!draft)return false
+ openTalk=false
+ if(draft.talk)route('companion')
+ else route('alarm',handoffAlarm(draft))
+ return true
+}
+window.addEventListener('pulse-handoff',handleHandoff)
 document.documentElement.lang=lang
 nav.setAttribute('aria-label',tr('Разделы','Sections'))
 android?.setLanguage?.(lang)
@@ -92,10 +136,11 @@ let openTalk=false
 let profile='', session=null, watch, pausedTrust=false, initialized=false
 const nativePlan=()=>native?planStatus():null
 const sameAccount=()=>{
+ if(hosted)return siteOK&&profile===hosted
  const info=nativePlan()
  return session===(info?.sessionId||null)&&profile===currentProfile(info)
 }
-const eligibleIP=()=>native?!!window.PulseChatPlan?.checkNetwork:staticMode&&!!localSpeech
+const eligibleIP=()=>native?!!window.PulseChatPlan?.checkNetwork:staticMode&&!!(localSpeech||hosted)
 const currentProfile=info=>info?.signedIn && /^(?:[\w-]{43}|[a-f0-9]{64})$/.test(info.profileId||'')?info.profileId:''
 function activateVault(v,then){
  watch?.()
@@ -110,7 +155,7 @@ function activateVault(v,then){
   }
  })
  resetTimer()
- if(!handleTalk()&&!sharedText())then()
+ if(!handleHandoff()&&!handleTalk()&&!sharedText())then()
  poll()
 }
 async function tryResume(then=home){
@@ -166,7 +211,7 @@ function sharedText(){
 }
 window.addEventListener('gala-shared',sharedText)
 window.addEventListener('pagehide',()=>{pausedTrust=pausedTrust||!!vault?.trustId;lock()})
-window.addEventListener('pageshow',()=>{if(pausedTrust&&!document.hidden)tryResume()})
+window.addEventListener('pageshow',()=>{if(hosted)return recheckSite();if(pausedTrust&&!document.hidden)tryResume()})
 window.addEventListener('gala-input',ev=>{
  if(typeof ev.detail==='string'&&ev.detail.length<=4096){
   pending=ev.detail
@@ -182,11 +227,11 @@ document.addEventListener('change',ev=>{if(ev.target.type==='file')picking=0},tr
 document.addEventListener('cancel',ev=>{if(ev.target.type==='file')picking=0},true)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden){standby.stop();voice.stopVoice()}
- if(!document.hidden&&pausedTrust)tryResume()
+ if(!document.hidden){if(hosted)recheckSite();else if(pausedTrust)tryResume();else if(native)handleHandoff()}
  if(native)return
  if(document.hidden){
   hidden=Date.now();document.body.classList.add('covered')
-  if(hidden-picking>2000){pausedTrust=!!vault?.trustId;lock()}
+  if(hosted||hidden-picking>2000){pausedTrust=pausedTrust||!!vault?.trustId;lock()}
  }else{
   if(vault&&hidden&&Date.now()-hidden>60000){pausedTrust=!!vault.trustId;lock();if(pausedTrust)tryResume()}
   picking=hidden=0;document.body.classList.remove('covered');poll()
@@ -205,7 +250,8 @@ function login(then=home){
  tr('<label>PIN-код<input type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр" autocomplete="new-password" id="pin" required></label>','<label>PIN<input type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits" autocomplete="new-password" id="pin" required></label>')+
  (!exists?tr('<label>Повторите PIN-код<input type="password" inputmode="numeric" maxlength="6" placeholder="Ещё раз" id="again" autocomplete="new-password" required></label>','<label>Repeat PIN<input type="password" inputmode="numeric" maxlength="6" placeholder="Again" id="again" autocomplete="new-password" required></label>'):'')+
  trustChoice+'<button class="primary" id="enter">'+i('lock')+(exists?tr('Разблокировать','Unlock'):tr('Включить защиту','Enable protection'))+'</button></form>'+
- (profile?btn('gate-exit',tr('Выйти из ChatGPT','Sign out of ChatGPT'),'quiet'):!exists?btn('cancel',tr('Вернуться без входа','Continue as guest'),'quiet'):'')+tr('<p class="fine">Не сообщайте фразу и PIN голосовому помощнику. Они нужны только на этом экране.</p>','<p class="fine">Keep your passphrase and PIN private. Only enter them on this screen.</p>'))
+ (hosted?webExit():profile?btn('gate-exit',tr('Выйти из ChatGPT','Sign out of ChatGPT'),'quiet'):!exists?btn('cancel',tr('Вернуться без входа','Continue as guest'),'quiet'):'')+tr('<p class="fine">Не сообщайте фразу и PIN голосовому помощнику. Они нужны только на этом экране.</p>','<p class="fine">Keep your passphrase and PIN private. Only enter them on this screen.</p>'))
+ bindExit()
  on('gate-exit',()=>window.PulseChatPlan?.signOut())
  on('cancel',()=>{epoch++;busy=false;vault=guest();home()})
  $('#gate').onsubmit=async ev=>{
@@ -215,6 +261,11 @@ function login(then=home){
   const stamp=epoch
   busy=true;$('#enter').disabled=true;if($('#cancel'))$('#cancel').disabled=true
   try{
+   if(hosted&&!(await verifySite(hosted))){
+    if(stamp===epoch){siteOK=false;ev.target.reset();render('<h1>'+tr('Войдите снова','Sign in again')+'</h1><a href="/" class="primary">'+tr('Проверить аккаунт','Check account')+'</a>')}
+    return
+   }
+   if(stamp!==epoch||document.hidden)return
    const tagger=$('#trust-device')?.checked?networkTag:null
    const promise=access($('#phrase').value,$('#pin').value,!exists,{profile,tagger,active:()=>stamp===epoch&&!document.hidden&&sameAccount()})
    ev.target.reset()
@@ -234,13 +285,14 @@ function home(){
  tr('<form id="commandbox"><input id="command" aria-label="Команда" autocomplete="off" placeholder="Например, открой YouTube Music" maxlength="12000"><button id="go">Готово</button></form>','<form id="commandbox"><input id="command" aria-label="Command" autocomplete="off" placeholder="Try “Open YouTube Music”" maxlength="12000"><button id="go">Go</button></form>')+
  '<div id="voice-help" hidden role="status"></div>'+
  '<div class="voice-links">'+btn('tune-voice',i('mic')+tr(' Голос',' Voice setup'),'quiet')+btn('work-ai',i('companion')+tr(' Задача для ИИ',' AI task'),'quiet')+'</div>'+
- '<div id="inbound"></div><div class="featured">'+
+ '<div id="scheduled" hidden></div><div id="inbound"></div><div class="featured">'+
  btn('companion',i('companion')+'<span><strong>'+e(assistantName())+'</strong><small>'+tr('Голосовой чат','Voice chat')+'</small></span>','feature')+
  btn('alarm',i('alarm')+tr('<span>Будильник<small>Время на сон</small></span>','<span>Alarm<small>Time to sleep</small></span>'),'feature')+
  '</div><div class="standby-row">'+btn('standby',i('mic')+tr('Слушать по имени','Listen for my wake name'),'quiet')+
  btn('prefs',i('sliders')+tr('Настроить','Settings'),'quiet')+'</div>'+setupLink()+'<div class="section"><h2>'+tr('Действия','Actions')+'</h2>'+btn('help',i('help')+tr(' Примеры',' Examples'),'quiet')+'</div>'+
  '<div class="grid">'+actions.map(k=>btn(k,badge(k)+(compact[k]||labels[k]),'action')).join('')+'</div>'+
  (vault.guest&&!staticMode?tr('<p class="fine">Демо без сохранения. Для связи с чатом откройте «Из ChatGPT».</p>','<p class="fine">Demo mode. Nothing is saved. Open ChatGPT to connect.</p>'):''))
+ cleanup=mountScheduled($('#scheduled'),uuid7)
  linkSetup()
  on('tune-voice',()=>route('listen'));on('work-ai',()=>route('workspace'))
  if(pending){$('#command').value=pending;pending=''}
@@ -321,6 +373,9 @@ function execute(text,fromVoice=false){
    if(query!==null)return route('launcher',{kind:'telegram',query})
   }
   if(!raw&&text.trim())return respond(tr('Да, слушаю.','I’m listening.'),fromVoice)
+  if(section==='home'&&/^(?:сколько (?:мне )?(?:осталось )?(?:спать|до (?:будильника|подъ[её]ма))|когда (?:мой )?будильник|how long (?:until my alarm|can i sleep)|when is my alarm)$/.test(cmd)){
+   return respond(cleanup?.read?.()||tr('Нет подтверждённого времени подъёма в Pulse.','No confirmed wake time in Pulse.'),fromVoice)
+  }
   if(/^(?:заблокируй пульс|lock pulse)$/.test(cmd))return explicitLock()
   if(/^(?:останови ожидание|выключи микрофон|stop listening|stop standby)$/.test(cmd))return standby.stop()
   if(/^(?:слушай по имени|включи ожидание|hands[ -]?free mode|start standby)$/.test(cmd))return startStandby()
@@ -491,7 +546,7 @@ function route(kind,value='',fromVoice=false){
  }
  if(kind==='alarm'){
   render('','alarm')
-  cleanup=mountAlarm(main,value,{back:home,notify,requestID:uuid7,say:fromVoice?text=>voiceReply=voice.speak(text):say})
+  cleanup=mountAlarm(main,value,{back:home,notify,requestID:uuid7,openInstalled:native?undefined:openInstalled,say:fromVoice?text=>voiceReply=voice.speak(text):say})
   return
  }
  if(kind==='telegram'&&!value)return route('launcher',{kind:'telegram'})
@@ -654,8 +709,11 @@ function displayPlan(info=planStatus()){
  const busy=info.state==='authorizing'||info.state==='sending'
  $('#planState').textContent=info.error|| (busy?tr('Ожидание ответа…','Waiting for a response…'):
    info.signedIn?tr('Подключено','Connected')+(info.account?' · '+info.account:''):tr('Не подключено','Not connected'))
- $('#planIn').hidden=info.signedIn||busy
- $('#planUse').hidden=!info.signedIn||busy||!profile||vault?.guest
+ const needsPlan=info.signedIn&&info.planEnabled===false
+ if(needsPlan&&!info.error)$('#planState').textContent=tr('Вход выполнен. Для ответов разрешите использование тарифа.','Signed in. Allow plan usage to get answers.')
+ $('#planIn').textContent=needsPlan?tr('Разрешить тариф ChatGPT','Allow ChatGPT plan usage'):tr('Продолжить с ChatGPT','Continue with ChatGPT')
+ $('#planIn').hidden=info.signedIn&&!needsPlan||busy
+ $('#planUse').hidden=!info.signedIn||needsPlan||busy||!profile||vault?.guest
  $('#planUsage').hidden=!info.signedIn||!window.PulseChatPlan?.usage
  $('#planOut').hidden=!info.signedIn||busy
  $('#planForget').hidden=!info.registered||busy
@@ -681,7 +739,7 @@ window.addEventListener('pulse-plan',connectionChanged)
 function planPanel(){
  if(!native||!window.PulseChatPlan)return ''
  return '<section class="prefs account-card" id="planPanel"><h2>ChatGPT</h2><p id="planState" role="status"></p>'+
- '<p>'+tr('Ответы на вопросы идут через ваш тариф ChatGPT. Команды для телефона Pulse разбирает на устройстве.','Answers use your ChatGPT plan. Pulse handles phone commands on this device.')+'</p>'+
+ '<p>'+tr('Войдите в OpenAI тем же способом, что в ChatGPT. Ответы используют ваш доступный тариф, включая Pro. Команды для телефона Pulse разбирает на устройстве.','Sign in with the method you use for ChatGPT. Answers use your eligible plan, including Pro. Pulse handles phone commands on this device.')+'</p>'+
  btn('planIn',tr('Продолжить с ChatGPT','Continue with ChatGPT'),'primary')+
  btn('planUse',i('mic')+tr(' Голосовой чат с ChatGPT',' Voice chat with ChatGPT'),'primary')+
  btn('planCancel',tr('Отменить','Cancel'))+
@@ -693,7 +751,7 @@ function planPanel(){
 function bindPlan(){
  on('planIn',()=>window.PulseChatPlan.signIn(lang))
  on('planUse',()=>{
-  if(!profile||!session||!sameAccount()||!vault||vault.guest)return
+  if(!profile||!session||nativePlan()?.planEnabled===false||!sameAccount()||!vault||vault.guest)return
   planOptIn=true;route('companion')
  })
  on('planUsage',()=>window.PulseChatPlan.usage())
@@ -735,7 +793,7 @@ function settings(){
  'Your passphrase and PIN protect local history. There is no recovery. Clearing app data removes history. A file picker may preserve this screen for one minute. Use device lock.')+'</p>'+
  (!queueEnabled?'':'<p>'+tr('Аккаунт ChatGPT защищает очередь отдельно. Задачи доступны 30 минут. При принятии или отклонении текст удаляется. Снимок доступен до 10 минут. Просроченные данные очищаются при следующем действии.',
  'Your ChatGPT account protects the queue separately. Tasks expire after 30 minutes. Receiving or dismissing a task deletes its text. Image access expires after 10 minutes. Expired data is cleared on later activity.')+'</p>')+
- '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.8</p>','shield')
+ '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.9</p>','shield')
  linkSetup()
  $('#language').value=preference
  $('#assistantName').value=assistantName()===defaultName?'':assistantName()
@@ -784,6 +842,12 @@ async function poll(){
   if(!mediaUntil)code=''
  }catch{if(seq!==pollId||stamp!==epoch)return;connected=false;items=[]}
  summary();drawNav()
+ if(connected&&reviewId&&$('#queue')){
+  const wanted=items.find(t=>t.id===reviewId)
+  reviewId=''
+  if(wanted)proposal(wanted)
+  else notify(tr('Запрос уже получен, недоступен или истёк.','This request is already received, unavailable or expired.'))
+ }
 }
 function summary(){
  if($('#inbound')){
@@ -797,10 +861,24 @@ function summary(){
  for(const t of items)on('q'+t.id,()=>proposal(t))
  on('revoke',revoke)
 }
+function dotGuide(){
+ return '<details class="dot-guide"><summary>'+tr('Разговаривать с Dot или ChatGPT Live','Talk with Dot or ChatGPT Live')+'</summary><p>'+
+ tr('В приложении ChatGPT откройте профиль Dot, затем Customize → Plugins. Если ArtSoul Pulse есть в списке, включите его и начните звонок. В Live также можно попросить вызвать доступный плагин.','In the ChatGPT app, open your Dot profile, then Customize → Plugins. If ArtSoul Pulse is listed, enable it and start a call. Live can also use available plugins.')+
+ '</p><blockquote>'+tr('«Через ArtSoul Pulse подготовь на телефоне будильник на завтра на пять утра. Дай ссылку».','“Use ArtSoul Pulse to prepare a 5 AM alarm for tomorrow on my phone. Give me the link.”')+'</blockquote><p>'+
+ tr('Без плагина скопируйте инструкцию ниже в свой чат. Откройте ссылку из ответа и проверьте дату. Ссылка только показывает карточку. Разрешения подтверждаете вы.','Without the plugin, copy the instructions below into your chat. Open the returned link and check the date. Links only show previews. You approve permissions.')+
+ '</p>'+btn('dot-copy',i('copy')+tr(' Скопировать для Dot',' Copy for Dot'))+
+ '<p class="fine">'+tr('Фоновый разговор включается в ChatGPT в настройках голоса. Для звонка с Dot нужен доступ к нему в приложении ChatGPT. Вход в Pulse не переносит его голос, память и плагины.','Enable background conversations in ChatGPT voice settings. Calls with Dot require access in ChatGPT. Signing in to Pulse does not transfer Dot’s voice, memory or plugins.')+'</p></details>'
+}
+function copyForDot(){
+ const base='https://maysonkiller.github.io/ArtSoul-Pulse/v09/'
+ return copy(tr('Когда я прошу подготовить будильник через Pulse, уточни время и день, затем дай кликабельную ссылку вида ','When I ask for a Pulse alarm, clarify the time and day and give me a clickable link like ')+base+'#alarm?time=05%3A00&day=tomorrow'+tr('. Замени 05%3A00 местным временем в формате ЧЧ%3AММ и tomorrow на today, tomorrow или next. Не добавляй личные данные. Это предпросмотр. Не говори, что будильник установлен. Для голосового чата в Pulse дай ссылку ','. Replace 05%3A00 with local HH%3AMM and tomorrow with today, tomorrow or next. No personal data. This previews an alarm. Never claim it was set. For Pulse voice chat link to ')+base+'#chat')
+}
 function inbox(){
  if(!queueEnabled){
   const personal=planPanel()
   render('<h1>'+tr('Мой ChatGPT','My ChatGPT')+'</h1>'+
+    (hosted?'<div class="card signed-web"><strong>'+tr('Вход через ChatGPT выполнен','Signed in with ChatGPT')+'</strong><p>'+tr('Этот профиль защищает ваш журнал на устройстве. Для ответов по тарифу Pro используйте Connected или ChatGPT.','This profile protects your journal on this device. Use Connected or ChatGPT for answers on your Pro plan.')+'</p>'+webExit()+'</div>':
+      webLogin?'<a class="primary" target="_top" rel="noreferrer" href="'+e(webLogin)+'">'+tr('Продолжить с ChatGPT','Continue with ChatGPT')+'</a>':'')+
     (personal||(!native?'<div class="card account-card"><h2>ChatGPT Live</h2><p>'+
      tr('Откройте ChatGPT со своим аккаунтом и включите голосовой режим там. Веб-версия Pulse не получает переписку и разрешения вашего телефона.','Open ChatGPT with your own account and start voice mode there. This web app has no access to ChatGPT history or your phone permissions through that sign-in.')+
      '</p><a id="open-personal-chat" class="primary" rel="noopener noreferrer" target="_blank" href="https://chatgpt.com/">'+tr('Открыть ChatGPT','Open ChatGPT')+'</a></div>':
@@ -808,12 +886,16 @@ function inbox(){
     '<p class="fine">'+tr('Беседа Pulse очищается при выходе. Подключение не создаёт чат в истории ChatGPT. Чтобы сохранить текст, скопируйте его в свой чат.','Leaving Pulse chat clears the conversation. To keep a reply in ChatGPT, copy it into your own chat.')+'</p>'+
     btn('device-talk',i('mic')+tr(' Разговор на телефоне',' Talk on this phone'),'secondary')+
     (!native?btn('prepare-ai',tr('Подготовить задачу для ChatGPT','Prepare a task for ChatGPT'),'secondary'):'')+
+    dotGuide()+
+    (!native?btn('native-chat',tr('Открыть чат в установленном Pulse','Open chat in installed Pulse')):'')+
     '<h2>'+tr('Передать команду','Send a command')+'</h2><p>'+
     (android?tr('Выделите команду в чате и нажмите «Поделиться» → Pulse. Можно и просто вставить текст на главном экране.','Select the command in chat and choose Share → Pulse. Or paste it on the home screen.'):
       tr('Скопируйте команду из чата, вставьте её в поле на главном экране и нажмите «Готово».','Copy a command from chat, paste it into the home screen and tap Go.'))+
     '</p>'+btn('paste-command',i('copy')+tr(' Ввести команду',' Enter a command'))+
     '<p class="fine">'+tr('Открываются приложения этого устройства с уже выбранными в них аккаунтами. Проверяйте получателя и профиль перед отправкой.','Apps use the accounts already active on this device. Check the recipient and profile before sending.')+'</p>','inbox')
-  bindPlan()
+  bindPlan();bindExit()
+  on('dot-copy',copyForDot)
+  on('native-chat',()=>openInstalled({talk:true}))
   on('device-talk',()=>route('companion'))
   on('prepare-ai',()=>route('workspace'))
   on('paste-command',()=>{home();$('#command')?.focus()})
@@ -878,6 +960,11 @@ function launch(){
  if(!native && key){
   try{history.replaceState(null,'',current.pathname)}catch{}
  }
+ if(!native&&current.hash.startsWith('#alarm?')){
+  const data=fromFragment(current.hash)
+  return route('alarm',data?handoffAlarm(data):null)
+ }
+ if(queueEnabled&&key==='inbox'&&/^#task=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(current.hash))reviewId=current.hash.slice(6)
  if(key==='protect')return vault.guest?login():settings()
  if(key==='chat')return route('companion')
  if(key==='account')return inbox()
@@ -894,7 +981,7 @@ async function initialize(then){
  const stamp=++epoch
  const info=nativePlan()
  session=info?.sessionId||null
- profile=currentProfile(info)
+ profile=hosted||currentProfile(info)
  try{
   const protectedLocal=await openDB(profile)
   if(stamp!==epoch)return
@@ -905,7 +992,7 @@ async function initialize(then){
     if(protectedLocal)await tryResume(then)
   }else{
     vault=guest()
-    if(!handleTalk()&&!sharedText())then()
+    if(!handleHandoff()&&!handleTalk()&&!sharedText())then()
   }
   if(stamp===epoch&&session!==(nativePlan()?.sessionId||null))connectionChanged()
  }catch{

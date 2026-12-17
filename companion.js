@@ -399,7 +399,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   const nativeModel = !!window.PulseAndroid
   let chat = createDialogue(), model = chatModel || null, fileModel = false, history = '', lastAnswer = ''
   let availability = 'unavailable'
-  let phase = 'idle', live = false, closed = false, revision = 0, controller
+  let phase = 'idle', live = false, closed = false, revision = 0, controller, reachedLimit = false
   let narration = '', keyboardReply = false
   let atBottom = true, alarmTimer
   log.onscroll = () => { atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 4 }
@@ -413,7 +413,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     const loading = phase === 'loading'
     get('Account').hidden = !connectChat
     get('Account').textContent = viaChat() ? t('На телефоне','Use local mode') : t('Мой ChatGPT','My ChatGPT')
-    get('Usage').hidden = !viaChat() || !model.usage
+    get('Usage').hidden = !reachedLimit && (!viaChat() || !model.usage)
     get('Copy').hidden = !copy || !narration || !lastAnswer || phase !== 'idle'
     const ready = availability === 'available', install = availability === 'downloadable'
     const available = ready || install || nativeModel
@@ -521,6 +521,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     try { old?.destroy()?.catch?.(() => {}) } catch {}
   }
   function clear() {
+    reachedLimit = false
     clearTimeout(alarmTimer)
     stop()
     unload()
@@ -700,6 +701,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       } catch (error) {
         if (!current(id)) return
         const reason = typeof error?.userMessage === 'string' && error.userMessage.trim()
+        reachedLimit = viaChat() && error?.limit === true
         const errorText = viaChat()
           ? (reason || t('Ответ из ChatGPT не получен.', 'No reply from ChatGPT.')) + t(' Включён базовый режим.', ' Switched to basic mode.')
           : t('Не удалось получить ответ от модели. Включён базовый режим.', 'The model couldn’t reply. Switched to basic mode.')
@@ -801,6 +803,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     get('Chat').click()
   }
   get('Usage').onclick = () => {
+    if (reachedLimit && !closed && sameAccount()) return window.PulseChatPlan?.usage?.()
     if (!current(revision) || !viaChat()) return
     stop()
     model.usage?.()

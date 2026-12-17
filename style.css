@@ -121,3 +121,9 @@ nav b{position:absolute;top:-3px;right:16%;background:var(--mint);color:#0a2320;
 #planState{font-weight:600;color:var(--mint)}
 #tab-inbox{overflow-wrap:normal;white-space:normal;line-height:1.15}
 @media(max-width:375px){#tab-inbox{font-size:.64rem}}
+.dot-guide{margin:18px 0;background:#141f32;border:1px solid #284057;padding:16px;border-radius:20px;line-height:1.55}
+.dot-guide summary{color:var(--mint);font-size:1rem;font-weight:600;cursor:pointer}
+.dot-guide blockquote{margin:16px 0;padding:4px 14px;border-left:3px solid var(--mint);color:#e0eafe}
+.signed-web strong{color:var(--mint)}
+#web-exit{display:flex;align-items:center;justify-content:center;text-align:center;margin:14px auto;min-height:44px}
+#web-exit:focus-visible,.dot-guide summary:focus-visible{outline:2px solid var(--mint)}
