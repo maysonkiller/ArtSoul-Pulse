@@ -130,6 +130,47 @@ test('an aborted request while busy fails immediately and long responses are tex
  assert.equal((await plan.prompt('story')).length,18900)
 })
 import {screenFor} from '../www/core.js'
+test('ending consent rotates the conversation, rejects stale sessions and prevents late usage requests', async()=>{
+ const host=new EventTarget()
+ const signed={signedIn:true,sessionId,profileId:'a'.repeat(64)}
+ const sent=[],ended=[],cancelled=[]
+ let opened=0
+ host.PulseChatPlan={
+  status:()=>JSON.stringify(signed),
+  send:(id,text,lang,session,conversation)=>sent.push({id,session,conversation}),
+  endConversation:(session,conversation)=>ended.push({session,conversation}),
+  cancelTurn:id=>cancelled.push(id),usage:()=>opened++
+ }
+ const answer=(i,session=sessionId)=>host.dispatchEvent(new CustomEvent('pulse-plan',{
+  detail:{id:sent[i].id,sessionId:session,text:'Test reply'}
+ }))
+ const model=createPlanModel(host)
+ for(let i=0;i<2;i++){
+  const prompt=model.prompt('What is a rainbow?')
+  answer(i,crypto.randomUUID())
+  answer(i)
+  assert.equal(await prompt,'Test reply')
+ }
+ assert.equal(sent[0].conversation,sent[1].conversation)
+ model.endConversation()
+ model.endConversation()
+ assert.deepEqual(ended,[{session:sessionId,conversation:sent[0].conversation}])
+ model.usage()
+ const pending=model.prompt('Which colors do we see?')
+ assert.notEqual(sent[2].conversation,sent[1].conversation)
+ signed.profileId='b'.repeat(64)
+ assert.equal(model.current(),false)
+ answer(2)
+ await assert.rejects(pending,{name:'AbortError'})
+ assert.deepEqual(cancelled,[sent[2].id])
+ model.usage()
+ assert.equal(opened,1)
+ await assert.rejects(model.prompt('A different question'))
+ model.destroy()
+ assert.equal(ended.length,2)
+ assert.equal(sent.length,3)
+})
+
 test('a story prompt is not a request for the local history',()=>{
  assert.equal(screenFor('Напиши мне историю'),'')
  assert.equal(screenFor('Открой историю'),'clock')

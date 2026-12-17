@@ -246,6 +246,43 @@ test('Connected keeps encrypted history, pending chat and voice commands scoped 
   await until('#planIn', el => !el.hidden)
   assert.equal(sent.length, 3)
   assert.equal(forbidden, 0)
+  // The trusted device may reopen only the same profile on a verified network.
+  let network = '8.8.8.8', checks = 0
+  w.PulseChatPlan.checkNetwork = id => {
+    checks++
+    queueMicrotask(() => emit('pulse-network', {id, ip:network}))
+  }
+  change(first)
+  await gate(false)
+  tap('#trust-device')
+  await unlock(firstPin,first)
+  assert.equal(checks,1)
+  emit('gala-lock')
+  await gate(false)
+  emit('pageshow')
+  await until('#command')
+  assert.equal(checks,2)
+  history('Alpha synthetic journal entry')
+  tap('#tab-inbox')
+  tap('#planUse')
+  ask('Почему небо голубое?')
+  assert.equal(sent.length,4)
+  network='8.8.4.4'
+  emit('online')
+  await gate(false)
+  assert.equal(checks,3)
+  assert.ok(cancelled.some(turn => turn.id===sent[3].id))
+  reply(sent[3], 'late after network change')
+  network='8.8.8.8'
+  emit('pageshow')
+  await wait(50)
+  assert.ok($('#gate') && !w.document.body.textContent.includes('late after network change'))
+  assert.equal(checks,3)
+  submit(firstPin)
+  await until('#command')
+  history('Alpha synthetic journal entry')
+  assert.equal(checks,3)
+  assert.equal(forbidden,0)
   assert.deepEqual(deviceActions, [])
   assert.deepEqual(errors, [])
 })

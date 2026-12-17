@@ -17,6 +17,20 @@ before(async () => {
   for (const name of readdirSync(dir)) files.set(name, readFileSync(join(dir, name)))
 })
 
+test('voice build includes the quick-unlock modules and restricts fetch to the approved origin',async t=>{
+  const speech=mkdtempSync(join(tmpdir(),'pulse-voice-'))
+  t.after(()=>rmSync(speech,{recursive:true,force:true}))
+  await exportStatic(speech,true)
+  const html=readFileSync(join(speech,'index.html'),'utf8')
+  assert.match(html,/\bconnect-src https:\/\/api64\.ipify\.org;/)
+  assert.match(html,/name="pulse-asr"/)
+  assert.doesNotMatch(html,/dns-prefetch|preconnect/)
+  const worker=readFileSync(join(speech,'sw.js'),'utf8')
+  for(const module of ['network.js','netwatch.js'])assert.ok(worker.includes('"'+module+'"'))
+  for(const name of ['chat','account','protect','settings'])assert.ok(worker.includes('"'+name+'"'))
+  assert.ok(!worker.includes('ipify.org'))
+})
+
 test('portable Pulse export has standalone launch links, restrictive CSP and iOS icons', () => {
   for (const name of files.keys()) assert.match(name, /^[\w-]+\.(?:html|css|js|webmanifest|svg|png)$/)
   const html = files.get('index.html').toString()
