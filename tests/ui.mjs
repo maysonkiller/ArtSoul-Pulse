@@ -71,7 +71,7 @@ await tap('task0')
 assert.ok(!$('#open')&&!$('#allow')&&$('#close'))
 await tap('tab-home')
 window.SpeechRecognition=class{
- start(){setTimeout(()=>this.onresult({results:[[{transcript:'Искра, открой видео'}]]}),10)}
+ start(){setTimeout(()=>this.onresult({results:[Object.assign([{transcript:'Искра, открой видео'}],{isFinal:true})]}),10)}
  abort(){}
 }
 await tap('speak')

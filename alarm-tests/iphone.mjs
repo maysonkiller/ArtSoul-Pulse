@@ -14,7 +14,7 @@ function view(ctx,now,kit=true){
   globalThis.window=dom.window
   globalThis.document=window.document
   const get=id=>document.getElementById(id)
-  const calls=[],spoken=[]
+  const calls=[],spoken=[],links=[]
   Object.defineProperty(window.navigator,'userAgent',{value:'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)'})
   if(kit){
     window.PulseIOSAlarmKit=true
@@ -26,7 +26,7 @@ function view(ctx,now,kit=true){
   const fire=(detail,name='pulse-alarm')=>window.dispatchEvent(new window.CustomEvent(name,{detail}))
   const screens=[]
   const mount=value=>{
-    const clean=mountAlarm(document.querySelector('main'),value,{back(){},notify(){},say:text=>spoken.push(text),requestID:uuid7})
+    const clean=mountAlarm(document.querySelector('main'),value,{back(){},notify(){},say:text=>spoken.push(text),requestID:uuid7,openShortcut:url=>links.push(url)})
     screens.push(clean)
     return clean
   }
@@ -36,7 +36,7 @@ function view(ctx,now,kit=true){
     delete globalThis.window
     delete globalThis.document
   })
-  return {calls,get,fire,mount,spoken}
+  return {calls,get,fire,mount,spoken,links}
 }
 test('A dated link is a preview and never rolls an expired date forward',()=>{
  const link=q=>alarmFromLink(new URLSearchParams(q))
@@ -126,4 +126,109 @@ test('Safari only offers a reviewed handoff for the next unambiguous time',ctx=>
  assert.deepEqual(calls,[])
  assert.equal(window.location.href,'https://pulse.test/')
  assert.match(get('alarm-state').textContent,/ещё не установлен/)
+})
+
+test('iOS browser setup never invokes a missing shortcut or saves preview data', async ctx=>{
+ const {get,mount,links,calls}=view(ctx,local(17,21,30),false)
+ window.confirm=()=>assert.fail('No confirmation dialog expected')
+ const screen=mount('tomorrow 05:00')
+ assert.match(get('alarm-set').textContent,/Настроить/)
+ assert.match(screen.requestReview(),/Настроить/)
+ assert.equal(get('shortcut-setup').open,false)
+ get('alarm-set').click()
+ assert.equal(get('shortcut-setup').open,true)
+ assert.equal(get('shortcut-ready').hidden,false)
+ assert.match(get('shortcut-target').textContent,/18 декабря.*05:00/)
+ assert.match(get('shortcut-siri').textContent,/Как поставить через Siri/)
+ assert.equal(get('siri-command').textContent,'Разбуди меня завтра в 05:00.')
+ await get('siri-copy').onclick()
+ assert.match(get('siri-copy-state').textContent,/удерживайте/)
+ let copied
+ Object.defineProperty(window.navigator,'clipboard',{value:{writeText:async text=>{copied=text}}})
+ get('alarm-time').value='05:15'
+ get('alarm-time').oninput()
+ await get('siri-copy').onclick()
+ assert.equal(copied,'Разбуди меня завтра в 05:15.')
+ assert.equal(window.localStorage.length,0)
+ assert.deepEqual(calls,[])
+ assert.deepEqual(links,[])
+ assert.match(get('alarm-state').textContent,/ещё не установлен/)
+})
+test('setup and run return only on manual reopen, retaining the exact date across midnight',ctx=>{
+ const {get,mount,links}=view(ctx,local(17,23,59,58),false)
+ const close=mount('tomorrow 05:00')
+ get('alarm-set').click()
+ get('shortcut-open').click()
+ assert.deepEqual(links,['shortcuts://'])
+ assert.equal(window.localStorage.length,0)
+ close()
+ ctx.mock.timers.tick(5000)
+ const closeAgain=mount('')
+ assert.equal(get('alarm-calendar').value,'2026-12-18')
+ assert.equal(get('alarm-time').value,'05:00')
+ assert.equal(get('siri-command').textContent,'Разбуди меня сегодня в 05:00.')
+ assert.equal(get('shortcut-setup').open,true)
+ assert.equal(links.length,1)
+ get('shortcut-ready').click()
+ assert.equal(links[1],'shortcuts://run-shortcut?name=Pulse%20Alarm&input=text&text=05%3A00')
+ assert.equal(window.localStorage.length,1)
+ assert.equal(window.localStorage.getItem('pulse-alarm-shortcut-ready'),'1')
+ closeAgain()
+ const returned=mount('')
+ assert.equal(get('alarm-calendar').value,'2026-12-18')
+ assert.equal(get('alarm-time').value,'05:00')
+ assert.match(get('alarm-state').textContent,/Проверьте будильник/)
+ assert.ok(!get('alarm-state').classList.contains('success'))
+ assert.ok(get('alarm-set').disabled)
+ get('alarm-set').click()
+ assert.equal(links.length,2)
+ returned()
+ mount('today 06:20')
+ assert.match(get('alarm-set').textContent,/Запустить/)
+ get('alarm-set').click()
+ assert.equal(links[2],shortcutFor(local(18,6,20)))
+ get('shortcut-reset').click()
+ assert.equal(window.localStorage.length,0)
+ assert.equal(get('shortcut-setup').open,true)
+ assert.match(get('alarm-set').textContent,/Настроить/)
+ get('alarm-set').click()
+ assert.equal(links.length,3)
+})
+test('a direct shortcut launch still offers reset when local storage is unavailable',ctx=>{
+ const {get,mount,links}=view(ctx,local(17,19),false)
+ window.confirm=()=>assert.fail('No extra confirmation')
+ Object.defineProperty(window,'localStorage',{get(){throw Error('Storage disabled')}})
+ const close=mount('tomorrow 05:00')
+ get('shortcut-ready').click()
+ close()
+ mount('')
+ assert.ok(get('alarm-set').disabled)
+ assert.ok(!get('shortcut-reset').hidden)
+ get('shortcut-reset').click()
+ assert.ok(!get('shortcut-ready').disabled)
+ assert.equal(links.length,1)
+})
+test('setup cannot bypass the next-occurrence, one-minute or expiry guards',ctx=>{
+ const {get,mount,links}=view(ctx,local(17,4,58,59),false)
+ const close=mount('tomorrow 05:00')
+ assert.ok(get('shortcut-ready').disabled)
+ get('shortcut-ready').click()
+ assert.equal(get('siri-command').textContent,'Разбуди меня завтра в 05:00.')
+ close()
+ const closeAgain=mount('today 05:00')
+ get('alarm-set').click()
+ get('shortcut-open').click()
+ assert.deepEqual(links,['shortcuts://'])
+ ctx.mock.timers.tick(2000)
+ assert.ok(get('siri-copy').disabled)
+ assert.ok(get('shortcut-ready').disabled)
+ get('shortcut-ready').click()
+ closeAgain()
+ ctx.mock.timers.tick(60000)
+ mount('')
+ assert.ok(get('alarm-set').disabled)
+ assert.ok(get('shortcut-ready').disabled)
+ assert.match(get('sleep-error').textContent,/прошли/)
+ assert.deepEqual(links,['shortcuts://'])
+ assert.equal(window.localStorage.length,0)
 })

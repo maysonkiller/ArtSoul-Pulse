@@ -14,6 +14,7 @@ final class VoiceInput {
     private var foreground = true
     private var id: UUID?
     private var result: ((String, VoiceTurn.Failure?) -> Void)?
+    private var progress: ((VoiceTurn.Phase) -> Void)?
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -23,7 +24,9 @@ final class VoiceInput {
     private var silence: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
 
-    func start(locale requested: String? = nil, completion: @escaping (String, VoiceTurn.Failure?) -> Void) {
+    func start(locale requested: String? = nil,
+               progress: @escaping (VoiceTurn.Phase) -> Void = { _ in },
+               completion: @escaping (String, VoiceTurn.Failure?) -> Void) {
         cancel()
         guard foreground else { completion("", nil); return }
         if requested == "device" {
@@ -38,7 +41,9 @@ final class VoiceInput {
         let token = UUID()
         id = token
         result = completion
+        self.progress = progress
         stage = .checking
+        progress(.starting)
         scheduleTimeout(token, seconds: 40)
         proceed()
     }
@@ -154,10 +159,12 @@ final class VoiceInput {
         }
         capture.prepare()
         try capture.start()
+        progress?(.listening)
         scheduleTimeout(token, seconds: 15)
     }
 
     private func waitForSilence(_ token: UUID) {
+        if silence == nil { progress?(.hearing) }
         silence?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.id == token, self.stage == .listening else { return }
@@ -181,6 +188,7 @@ final class VoiceInput {
     private func endUtterance(_ token: UUID) {
         stage = .finishing
         stopCapture()
+        progress?(.processing)
         scheduleTimeout(token, seconds: 3)
     }
 
@@ -200,6 +208,7 @@ final class VoiceInput {
     private func finish(_ text: String, error: VoiceTurn.Failure? = nil) {
         let deliver = result
         result = nil
+        progress = nil
         id = nil
         stage = .idle
         timeout?.cancel()

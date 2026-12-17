@@ -59,17 +59,23 @@
 }
 #iskraState {font-size:clamp(1.48rem,6.6vw,1.9rem);font-weight:640;letter-spacing:-.04em}
 #iskraHint {font-size:.88rem;margin:3px auto 17px;max-width:310px;line-height:1.4;text-wrap:balance}
+#iskraPartial {grid-column:1/-1;color:var(--mint);overflow-wrap:anywhere;unicode-bidi:plaintext;margin:0 auto 12px}
+.iskra[data-recording=hearing] #iskraState, .iskra[data-recording=partial] #iskraState {color:var(--mint)}
+#iskraVoiceNote {font-size:.92rem;line-height:1.4;margin:12px 0 0;padding:12px 14px;border:1px solid #796147;border-radius:16px;background:#31261b;color:#ffe0b9;overflow-wrap:anywhere;scroll-margin-bottom:calc(96px + env(safe-area-inset-bottom))}
 .sk-actions {justify-content:center;max-width:375px;margin:0 auto}
-.sk-actions button {flex:1;max-width:195px;min-height:52px;padding:8px;border-radius:26px}
+.sk-actions button {flex:1;min-width:0;max-width:195px;min-height:52px;padding:8px;border-radius:26px}
 #iskraTalk, #iskraCut {color:#052521;background:var(--sk-accent);font-weight:650;box-shadow:0 5px 25px #57edd414}
 #iskraLive {color:#e2d9ff;background:#282545;border:1px solid #b4a1f640}
+#iskraReplay {color:#d2e7ff;background:#1a293d;border:1px solid #b6d6ff40;font-size:.88rem}
+#iskraLive:not([hidden]) + #iskraReplay svg {display:none}
 #iskraStop {color:#ffd5dd;background:#421e31;border:1px solid #f17e9d55}
 #iskraStop svg {fill:currentColor}
-.iskra[data-standby=true] {--sk-extra:44px}
-#iskraStandby {color:#b4cced;font-weight:500;letter-spacing:0;font-size:.88rem;margin:0 auto;padding:0 10px;max-width:100%}
+.iskra[data-options=true] {--sk-extra:44px}
+.sk-options {display:flex;justify-content:center;align-items:center;gap:12px}
+.sk-options button {color:#b4cced;font-weight:500;letter-spacing:0;font-size:.85rem;max-width:100%;min-width:0}
 #iskraStandby span {overflow-wrap:anywhere}
-#iskraStandby svg {width:17px;color:var(--mint)}
-#iskraStandby:not([hidden]) + #iskraLog {margin-top:0}
+.sk-options svg {width:17px;color:var(--mint)}
+.iskra[data-options=true] #iskraLog {margin-top:0}
 .iskra:not([data-phase=idle]) #iskraExamples {visibility:hidden}
 #iskraExamples {flex-wrap:wrap;justify-content:center;margin:clamp(16px,3.8vh,35px) auto 15px;gap:6px}
 .iskra[data-standby=true] #iskraExamples {margin-top:8px}
@@ -105,10 +111,14 @@
 #iskraReview small {margin:4px 0 0;color:#e3f8f6;max-height:110px;overflow:auto;line-height:1.5}
 @media (max-width:410px) {
   #iskraExamples button {font-size:.78rem;padding-inline:8px}
+  .sk-actions {gap:6px}
+  .sk-actions button {gap:4px;padding-inline:4px;font-size:.9rem}
+  .sk-actions svg {width:18px}
 }
 @media (max-width:355px) {
   #iskraExamples button:nth-child(2) {display:none}
   #iskraMode {font-size:.78rem;padding-inline:0}
+  .sk-actions svg {display:none}
 }
 @media (max-height:790px) {
   .iskra {--sk-size:min(50vw,23vh)}

@@ -49,26 +49,46 @@ final class SpeechInput {
         return text != null && text.length() <= 4096 ? text : "";
     }
 
+    private static String transcript(Bundle data) {
+        try { return first(data.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)); }
+        catch (RuntimeException invalid) { return ""; }
+    }
+
     void start(NativeLanguage language) {
+        start(language, null);
+    }
+
+    void start(NativeLanguage language, BiConsumer<String, String> progress) {
         stop();
         try {
             SpeechRecognizer turn = SpeechRecognizer.createSpeechRecognizer(context);
             current = turn;
             turn.setRecognitionListener(new RecognitionListener() {
-                private boolean started;
-                @Override public void onReadyForSpeech(Bundle p) { started = true; }
-                @Override public void onBeginningOfSpeech() { started = true; }
+                private boolean started, processing;
+                private void phase(String name) {
+                    if (turn == current && progress != null && !processing) progress.accept(name, "");
+                }
+                @Override public void onReadyForSpeech(Bundle p) { started = true; phase("listening"); }
+                @Override public void onBeginningOfSpeech() { started = true; phase("hearing"); }
                 @Override public void onRmsChanged(float db) {}
                 @Override public void onBufferReceived(byte[] bytes) {}
-                @Override public void onEndOfSpeech() {}
-                @Override public void onPartialResults(Bundle partial) {}
+                @Override public void onEndOfSpeech() {
+                    started = true;
+                    phase("processing");
+                    processing = true;
+                }
+                @Override public void onPartialResults(Bundle partial) {
+                    if (turn != current || progress == null || processing) return;
+                    String text = transcript(partial);
+                    if (text.isEmpty()) return;
+                    started = true;
+                    // Display only. Never resolve a turn or run a command from a hypothesis.
+                    progress.accept("partial", text);
+                }
                 @Override public void onEvent(int type, Bundle event) {}
 
                 @Override public void onResults(Bundle data) {
-                    String text = "";
-                    try { text = first(data.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)); }
-                    catch (RuntimeException invalid) { /* Treat a malformed result as no match. */ }
-                    finish(turn, text, null);
+                    finish(turn, transcript(data), null);
                 }
 
                 @Override public void onError(int code) {
@@ -78,7 +98,7 @@ final class SpeechInput {
                     else finish(turn, "", error(code));
                 }
             });
-            turn.startListening(request(language));
+            turn.startListening(request(language).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, progress != null));
             ui.postDelayed(() -> finish(turn, "", null), 30000);
         } catch (SecurityException denied) {
             stop();

@@ -1,7 +1,7 @@
 // Pure, shared proposal parser for the phone and worker. Nothing here opens a URL,
 // requests permissions, authenticates the user, or assigns an approval state.
 import {parseAlarm,validateAlarm} from './alarm.js'
-import {assistantName,stripName,t} from './locale.js'
+import {assistantName,stripGreeting,stripName,t} from './locale.js'
 export const labels = Object.freeze({
   x: t('Пост в X', 'X post'), call: t('Звонок', 'Call'), contact: t('Контакт', 'Contact'),
   note: t('Заметка', 'Note'), web: t('Сайт', 'Website'), form: t('Заявление', 'Form'),
@@ -156,10 +156,12 @@ export function validate(kind, input) {
 }
 
 // A provider can precede the query or follow it. Destinations stay fixed in href.
+const youtube = '(?:you[ -]?tube|yt|ю[ -]?т[ую]б)(?:е)?'
+const music = '(?:music|м[ьъ]?[юу]зик|музык[ауы])'
 const platforms = [
-  ['music', '(?:you\\s*tube|yt|ю\\s*т[ую]б)\\s*(?:music|м[ьъ]?[юу]зик|музык[ау])'],
-  ['apple', '(?:apple|[эеа]пп?л)\\s*(?:music|м[ьъ]?[юу]зик|музык[ау])'],
-  ['youtube', '(?:you\\s*tube|ю\\s*т[ую]б)(?:е)?'],
+  ['music', youtube + '[ ,–—-]*' + music],
+  ['apple', '(?:apple|[эеа]пп?л)[ ,–—-]*' + music],
+  ['youtube', youtube],
   ['podcast', '(?:(?:apple|[эеа]пп?л)\\s*)?(?:podcasts?|подкаст(?:ы|ах|е)?)'],
   ['wiki', '(?:wiki(?:pedia)?|вики(?:педи[ияю])?)'],
   ['maps', '(?:(?:apple|[эеа]пп?л)\\s*)?(?:maps?|карт(?:ы|ах|е|у))']
@@ -170,70 +172,121 @@ const platforms = [
 ])
 const capture = /^(?:сделай (?:мне )?(?:снимок|фото|фотографию)|(?:сними|запиши) видео|сфотографируй(?: меня)?|(?:take|snap|capture) (?:a |an )?(?:photo|picture|selfie|snapshot)|(?:shoot|record|take) (?:a )?video)$/iu
 const media = [
-  ['camera', /^(?:камера|камеру|camera|camera app)$/iu],
-  ['photo', /^(?:(?:все|мои|последние|моё|мое|all|my|recent|latest) )*(?:фото|фотки|фотографи[июя]|галере[яю]|снимок|снимки|картинк[иу]|изображени[ея]|photos?|images?|pictures?|gallery|photo library|camera roll)(?: (?:из галереи|на телефоне|из фото|from (?:my )?(?:photos|gallery)|on my phone))?$/iu],
+  ['camera', /^(?:(?:мою|my) )?(?:камер[ау]|фотокамер[ау]|camera|camera app)$/iu],
+  ['photo', /^(?:(?:все|мои|мою|последние|моё|мое|all|my|recent|latest) )*(?:фото|фотк[иу]|фотографи[июя]|фотогалере[яю]|галере[яю](?: фотографий)?|снимок|снимки|картинк[иу]|изображени[ея]|photos?|images?|pictures?|gallery|photo gallery|photo library|camera roll)(?: (?:из галереи|на телефоне|из фото|from (?:my )?(?:photos|gallery)|on my phone))?$/iu],
   ['video', /^(?:(?:все|мои|последние|моё|мое|all|my|recent|latest) )*(?:видео|видеофайлы?|(?:видео)?ролик[и]?|videos?|video files?|clips?)(?: (?:из галереи|на телефоне|из фото|from (?:my )?(?:photos|gallery)|on my phone))?$/iu],
-  ['audio', /^(?:аудио(?:файл)?|звук|аудиозапись|диктофон|(?:my )?(?:audio(?: files?)?|recordings?|voice memos?))(?: из файлов| from files)?$/iu]
+  ['audio', /^(?:(?:мои|моё|мое|мою|my) )?(?:аудио(?: ?файлы?)?|звуки?|аудиозапис[ьи]|диктофон|audio(?: files?)?|sounds?|recordings?|voice memos?|voice recorder)(?: из файлов| from files)?$/iu]
 ]
+
+function mediaScreen(phrase) {
+  const label = phrase.replace(/ app$/iu, '').replace(/^(?:my|мо[июйеё]) /iu, '')
+  if (/^(?:музык[ау]|music)$/iu.test(label)) return 'music'
+  for (const [kind, pattern] of media) if (pattern.test(label)) return kind
+  for (const [kind, first] of platforms) {
+    const match = first.exec(label)
+    if (match && !match[1]) return kind
+  }
+  return ''
+}
+
+const openVerb = 'открой|откройте|открыть|запусти|запустить|включи|включить|покажи|показать|зайди|перейди|переключись|open|launch|start|show|go to|switch to|turn on|visit|browse'
+const openPrefix = new RegExp('^(?:' + openVerb + '|take me to|navigate to|перейти)[ ,:—–-]+', 'iu')
+const searchVerb = 'найди|поищи|найти|find|search(?: for)?|look up'
+const actionVerb = openVerb + '|' + searchVerb +
+  '|поставь|проиграй|воспроизведи|сыграй|выбери|добавь|загрузи|отправь|напиши|создай|сделай|play|pick|choose|select|send|compose|write|draft|create|make'
+const actionPrefix = new RegExp('^(?:' + actionVerb + ')[\\s,:—–-]+(?:me )?', 'iu')
+const politePrefix = new RegExp('^(' + actionVerb +
+  '|набери|позвони|запиши|заведи|установи|разбуди|переведи|заполни|проложи|call|dial|take|set|translate)' +
+  '[\\s,–—]+(?:(?:пожалуйста|плиз|будь добра?|please|мне)[\\s,–—]+)*', 'iu')
 
 // Strip an address only at the beginning. Keep the original spelling, punctuation
 // and letter case inside a draft, a place name or an email address.
 function addressed(text) {
   for (let n = 0; n < 6; n++) {
     const before = text
-    text = text.replace(/^(?:hey|hi|hello|ok(?:ay)?|эй|привет|слушай|пожалуйста|please|(?:could|can|would|will) you(?: please)?|i (?:want to|would like to)|(?:можешь|можно|давай|хочу)(?: мне)?)[\s,:;.!?—–-]+/iu, '')
+    text = stripGreeting(text).replace(/^(?:пожалуйста|будь добра?|плиз|please|(?:could|can|would|will) you|i (?:want to|would like to)|(?:можешь|можно|давай|хочу)(?: мне)?)[\s,:;.!?…—–-]+/iu, '')
     text = stripName(text).trim()
-    text = text.replace(/^(?:искра|точка|гала|галя|galya|gala|iskra|spark|dot|(?:(?:через|в|подключись к|с помощью) (?:приложени[еюя] )?|(?:through|via|using|in|connect to) (?:the )?)?[«"]?(?:пульс[уеа]?|pulse)[»"]?(?: app)?)[\s,:;.!?—–-]+(?:(?:и|and)\s+)?/iu, '')
+    text = text.replace(/^(?:искра|точка|гала|галя|galya|gala|iskra|spark|dot|(?:(?:через|в|подключись к|с помощью) (?:приложени[еюя] )?|(?:through|via|using|in|connect to) (?:the )?)?[«"]?(?:пульс[уеа]?|pulse)[»"]?(?: app)?)[\s,:;.!?…—–-]+(?:(?:и|and)\s+)?/iu, '')
     if (text === before) break
   }
-  return text.replace(/^([^\s,]+),\s*(?:пожалуйста|please),\s*/iu, '$1 ')
+  // Only remove polite words directly after a verb. Everything after a
+  // draft's delimiter belongs to the user, including "please" and commas.
+  return text.replace(politePrefix, '$1 ').replace(/^(show|play|find) me[, ]+(?:please[, ]+)?/iu, '$1 ')
 }
 function simpleCommand(text) {
-  return text.replace(/\s+/g,' ').replace(/(?:,\s*| )(?:пожалуйста|please)[.!?]*$/iu, '')
-    .replace(/[.!?]+$/, '').trim()
+  const command = text.replace(/\s+/g,' ').replace(/[.!?…,]+$/, '').trim()
+  if (!openPrefix.test(command)) return command.replace(/(?:, ?| )(?:пожалуйста|плиз|please)$/iu, '')
+  return command.replace(/(?:(?:, ?| )(?:мне|for me|пожалуйста|плиз|please)){1,2}$/iu, '')
+    .replace(/ [«"“„]([^«»"“”„]+)[»"”]$/u, ' $1')
+}
+
+// Local shortcuts and navigation must never execute a pasted task or a form.
+export function isStructuredRequest(text) {
+  return typeof text !== 'string' || /[{}\[\]\x60]/u.test(text)
+}
+
+// For matching controls and app names only. Pass the original to interpret()
+// to preserve punctuation and spacing in notes, translations and JSON.
+export function normalizeRequest(text) {
+  guard(text)
+  if (isStructuredRequest(text)) return text.trim()
+  const command = simpleCommand(addressed(text.trim()))
+  guard(command)
+  return command
+}
+
+// This only identifies the verb. The caller still checks which destinations
+// and values it may open directly in the current mode.
+export function isOpenRequest(text) {
+  if (isStructuredRequest(text)) return false
+  try { return openPrefix.test(normalizeRequest(text)) } catch { return false }
+}
+
+function targetOf(command) {
+  return command.replace(actionPrefix, '')
+    .replace(/^(?:в|на(?! английский$)|in|on) /iu, '')
+    .replace(/^(?:the |an? )?(?:приложение |приложении |раздел |app |application |section )?/iu, '')
+    .replace(/^[«"“„](.+)[»"”]$/u, '$1')
 }
 
 // A screen name only navigates locally. Remote requests still need a validated
 // task. No approval or permission control is in the voice vocabulary.
 const screens = {
-  home:['домой','назад','главная','главную','на главную','отмена','home','home screen','back','go back','go home','cancel','main menu','start screen'],
-  help:['помощь','примеры','команды','голосовые команды','help','help me','examples','commands','voice commands','what can you do'],
-  clock:['журнал','историю','история','историю действий','history','journal','activity','activity log','task history','log'],
-  inbox:['входящие','задачи из чата','очередь','из chatgpt','inbox','queue','chatgpt','from chatgpt','tasks from chatgpt','chatgpt inbox','requests'],
-  shield:['настройки','доступ','защиту','безопасность','settings','security','access','privacy','permissions','access settings'],
+  home:['домой','назад','главная','главную','главный экран','главное меню','на главную','отмена','home','home screen','back','go back','go home','cancel','main menu','start screen'],
+  help:['помощь','примеры','примеры команд','команды','справка','справку','голосовые команды','help','help me','examples','commands','voice commands','what can you do'],
+  clock:['журнал','журнал действий','историю','история','историю действий','history','journal','activity','activity log','task history','log'],
+  inbox:['входящие','задачи','задачи из chatgpt','задачи из чата','очередь','из chatgpt','inbox','tasks','queue','chatgpt','from chatgpt','tasks from chatgpt','chatgpt inbox','requests'],
+  shield:['настройки','настройки пульса','настройки pulse','pulse settings','доступ','защиту','безопасность','settings','security','access','privacy','permissions','access settings'],
   companion:['искра','искру','точка','давай поговорим','поговорим','хочу поговорить','голосовой чат','собеседника','iskra','spark','dot','assistant','companion','chat','voice chat','talk','talk to me',"let's talk",'let’s talk','talk to you','start a conversation'],
-  email:['почту','почта','письмо','электронную почту','email','e-mail','mail','compose an email'],
-  sms:['смс','сообщение','сообщения','sms','text','message','messages','text message'],
-  call:['звонок','позвони','телефон','номер','call','phone','dialer','dial','phone call'],
-  contact:['контакты','контакт','записную книгу','contact','contacts','address book','phone book'],
+  email:['почту','почта','письмо','письма','электронная почта','emails','электронную почту','email','e-mail','mail','compose an email'],
+  sms:['смс','смски','смску','эсэмэс','с м с','s m s','texts','text messages','сообщение','сообщения','папку сообщений','sms','text','message','messages','text message'],
+  call:['звонок','звонки','позвонить','набери','набор номера','звонилку','звонилка','calls','позвони','телефон','номер','call','phone','dialer','dial','phone call'],
+  contact:['контакты','телефонную книгу','список контактов','contact list','контакт','записную книгу','contact','contacts','address book','phone book'],
   form:['заявление','анкету','форму','форма','заполни заявление','заполни форму','заполни анкету','form','forms','application form','fill a form','fill out a form','fill in a form'],
   web:['сайт','браузер','ссылку','website','browser','web','link','web page','site'],
   x:['пост','пост в x','пост в х','пост в икс','редактор x','твит','x','x post','post','tweet','post on x','post to x','twitter','x editor'],
   note:['заметку','заметка','заметки','note','notes','take a note','new note'],
   weather:['погоду','погода','прогноз погоды','weather','forecast','weather forecast'],
-  telegram:['телеграм','телеграмм','telegram'],
   translate:['переводчик','перевод','переведи','на английский','translate','translator','translation','translate to english','google translate'],
   wiki:['википедию','википедия','wikipedia','wiki'],
   maps:['карты','карту','маршрут','маршруты','maps','map','apple maps','directions','route'],
-  alarm:['будильник','время сна','alarm','alarms','alarm clock','set an alarm','set alarm','sleep time'],
-  photo:['фото','фотографии','фотография','photos','gallery','pictures'],
-  video:['видео','video','videos'], audio:['аудио','audio','audio files'], camera:['камеру','камера','camera'],
-  youtube:['youtube','you tube','ютуб'], music:['youtube music','yt music','ютуб мьюзик','музыку','music'],
-  apple:['apple music','эпл мьюзик','эппл мьюзик'], podcast:['подкасты','podcasts','apple podcasts']
+  alarm:['будильник','будильники','заведи будильник','установи будильник','время сна','alarm','alarms','alarm clock','set an alarm','set alarm','sleep time']
 }
 
 export function screenFor(text) {
-  if (typeof text !== 'string' || text.length > 12000) return ''
-  const raw = simpleCommand(text.trim()).toLowerCase()
-  const name = assistantName().toLowerCase()
-  const phrase = simpleCommand(addressed(raw)).replace(/^(?:открой|открыть|покажи|включи|запусти|создай|сделай|перейди|напиши) (?:мне )?(?:в |на )?/u, '')
-    .replace(/^(?:open|go to|switch to|take me to|navigate to|show(?: me)?|launch|start|create|write|make|compose|draft) (?:the |my |an? )?/u,'')
-  if (capture.test(raw) || capture.test(simpleCommand(addressed(raw)))) return 'camera'
-  const screen = Object.keys(screens).find(key=>screens[key].includes(phrase))
-  if (screen==='clock' && /^(?:напиши|сделай|создай|write|create|make|compose|draft) /u.test(addressed(raw))) return ''
+  if (isStructuredRequest(text) || text.length > 12000) return ''
+  let command
+  try { command = normalizeRequest(text).toLowerCase() } catch { return '' }
+  if (capture.test(command)) return 'camera'
+  const phrase = targetOf(command.replace(/^(?:take me to|navigate to|вернись|перейти) /u, '').replace(/ (?:app|section)$/u, ''))
+    .replace(/^(?:my|мо[июйеё]) /u, '')
+  const screen = Object.keys(screens).find(key=>screens[key].includes(phrase)||screens[key].includes(command))
+  if (screen==='clock' && /^(?:напиши|сделай|создай|write|create|make|compose|draft) /u.test(command)) return ''
   if (screen) return screen
-  if (name && (raw === name || phrase === name || phrase === 'talk to ' + name)) return 'companion'
-  return ''
+  if (telegramScreen.test(phrase)) return 'telegram'
+  const name = assistantName().toLowerCase()
+  if (name && (simpleCommand(text.trim()).toLowerCase() === name || phrase === name || phrase === 'talk to ' + name)) return 'companion'
+  return mediaScreen(phrase)
 }
 
 const spokenDigits = new Map([
@@ -276,16 +329,58 @@ function draft(command) {
   return null
 }
 
-function destination(target) {
+const telegramName = '(?:телеграмм?[ае]?|телег[ауе]|тг|telegram)'
+const telegramScreen = new RegExp('^(?:(?:сообщения|чаты|messages|chats) (?:(?:в|in|on) )?)?' +
+  telegramName + '(?: (?:messenger|app|сообщения|чаты|messages|chats))?$', 'iu')
+const telegramFirst = new RegExp('^(?:(?:профиль|канал|profile|channel) (?:в )?)?' + telegramName + '[ ,:—–-]+(.+)$', 'iu')
+const telegramLast = new RegExp('^(.+?) (?:в|on|in) ' + telegramName + '$', 'iu')
+const telegramSearchVerb = new RegExp('^(?:(?:и|and) )?(?:' + searchVerb + '|поиск)[ ,:]+', 'iu')
+const inboxQueries = [
+  [/^(?:самое )?последнее сообщение$/iu, 'последнее сообщение'],
+  [/^непрочитанные(?: сообщения)?$/iu, 'непрочитанные'],
+  [/^(?:last|latest|most recent) message$/iu, 'last message'],
+  [/^unread(?: messages?)?$/iu, 'unread']
+]
+
+// Search is local UI state, never a public username or an MCP task. An
+// explicit @handle (also dictated as "at" or "собака") still goes to validate.
+function telegramIntent(command, target) {
+  const phrase = target.replace(/^(?:мо[еёи]|my) /iu, '')
+    .replace(/^(last|latest|most recent|unread) telegram (messages?)$/iu, 'Telegram $1 $2')
+  if (telegramScreen.test(phrase)) return null
+  const first = telegramFirst.exec(phrase)
+  const match = first || telegramLast.exec(phrase)
+  if (!match) return null
+  const filter = match[1].replace(/^(?:и покажи(?: мне)?|and show(?: me)?|посмотри|check) /iu, '')
+    .replace(/^(?:мо[еёи]|my|the) /iu, '')
+  for (const [pattern, query] of inboxQueries) if (pattern.test(filter)) return {query}
+  const search = telegramSearchVerb.test(command) || telegramSearchVerb.test(match[1])
+  const value = match[1].replace(telegramSearchVerb, '').replace(/^for /iu, '')
+    .replace(/^(?:профиль|канал|пользователя|profile|channel|user) /iu, '')
+    .replace(/^(?:собака|at) /iu, '@')
+  if (search && !value.startsWith('@')) {
+    if (!/^[\p{L}\d][\p{L}\p{M}\d _'’.-]{0,99}$/u.test(value)) {
+      fail('Уточните запрос для поиска в Telegram.', 'Check your Telegram search terms.')
+    }
+    return {query:value}
+  }
+  return first || value.startsWith('@') ? {username:value} : null
+}
+export function telegramSearch(text) {
+  if (isStructuredRequest(text)) return null
+  const command = normalizeRequest(text)
+  return telegramIntent(command, targetOf(command))?.query ?? null
+}
+
+function destination(command, target) {
   const contact = /^(?:контакт(?:ы)?|записн(?:ая|ую) книг[ау]|(?:my )?(?:contacts?|address book|phone book))(?:[\s,:]+(.+))?$/iu.exec(target)
   if (contact) return validate('contact', contact[1] || '')
   const sms = /^(?:смс|sms|сообщение|text(?: message)?|message)[\s,:]+(?:(?:на номер|на|to(?: the number)?|number) )?(.+)$/iu.exec(target)
   if (sms) return validate('sms', phoneText(sms[1]))
   const mail = /^(?:письмо|почта|e-?mail|mail)[\s,:]+(?:(?:на адрес|на|to) )?(.+)$/iu.exec(target)
   if (mail) return validate('email', spokenAddress(mail[1]))
-  const telegram = /^(?:(?:профиль|канал) (?:в )?)?(?:телеграмм?[ае]?|telegram)[\s,:]+(?:(?:профиль|канал|profile|channel|user) )?(\S+)$/iu.exec(target)
-    || /^(?:(?:профиль|канал|profile|channel) )?(@\S+) (?:в|on|in) (?:телеграмм?е?|telegram)$/iu.exec(target)
-  if (telegram) return validate('telegram', telegram[1])
+  const telegram = telegramIntent(command, target)
+  if (telegram) return validate('telegram', telegram.username ?? '')
   const weather = /^(?:какая |какую |прогноз )?(?:погод[ауы])[\s,:]+(?:(?:в|во|для) )?(.+)$/iu.exec(target)
     || /^(?:(?:what(?:['’]s| is)|how(?:['’]s| is)|tell me|check) )?(?:the )?(?:weather(?: forecast)?|forecast)(?: like)?[\s,:]+(?:(?:in|for|at) )?(.+)$/iu.exec(target)
   if (weather) return validate('weather', weather[1])
@@ -310,6 +405,7 @@ export function interpret(input) {
     return validate(obj.kind, obj.value)
   }
   const raw = addressed(text)
+  guard(raw)
   if (/^https:\/\//i.test(raw)) return validate('web', raw)
   const command = simpleCommand(raw)
   const article = /^(?:читай|прочитай|открой) (?:мне )?статью(?: в википедии)?[\s,:]+(.+)$/iu.exec(command)
@@ -332,16 +428,13 @@ export function interpret(input) {
   }
   if (/^\+?[\d ()-]+$/.test(command)) return validate('call', command)
 
-  const action = command.replace(/^(?:открой|открыть|запусти|включи|поставь|проиграй|воспроизведи|сыграй|найди|покажи|поищи|выбери|зайди|перейди|добавь|загрузи|отправь|напиши|создай)[\s,:—-]+(?:мне )?/iu, '')
-    .replace(/^(?:open|launch|start|play|show|find|search(?: for)?|look up|pick|choose|select|browse|go to|visit|send|compose|write|draft)[\s,:—-]+(?:me )?(?:an? |the )?/iu, '')
-  const target = action.replace(/^(?:в|на|приложение|in|on)\s+/iu, '').replace(/^[«"](.+)[»"]$/u, '$1')
+  const target = targetOf(command)
   // The personalized feed is only visible inside YouTube itself.
   if (/^(?:(?:мои )?рекомендации(?: (?:в|на) (?:you\s*tube|ю\s*т[ую]б)(?:е)?)?|что (?:у меня )?в рекомендациях(?: (?:в|на) (?:you\s*tube|ю\s*т[ую]б)(?:е)?)?|(?:my )?(?:you\s*tube )?recommendations(?: on you\s*tube)?|(?:my )?you\s*tube (?:home|feed))$/iu.test(target)) return validate('youtube','')
   if (/^(?:популярн(?:ое|ые)(?: видео)? (?:в|на) (?:you\s*tube|ю\s*т[ую]б)(?:е)?|(?:trending|popular)(?: videos)? on you\s*tube)$/iu.test(target)) return validate('youtube',/^[а-яё]/iu.test(target)?'популярные видео':'popular videos')
-  for (const [kind, pattern] of media) {
-    if (pattern.test(target)) return validate(kind, '')
-  }
-  const recipient = destination(target)
+  const mediaKind = mediaScreen(target)
+  if (mediaKind) return validate(mediaKind, '')
+  const recipient = destination(command, target)
   if (recipient) return recipient
   for (const [kind, first, last] of platforms) {
     const search = first.exec(target) || last.exec(target)
@@ -354,9 +447,9 @@ export function interpret(input) {
       return validate(kind, phrase)
     }
   }
-  if (/^(?:музык[ау]|music)$/iu.test(target)) return validate('music', '')
   if (/^(?:открой|открыть|зайди|перейди|сайт|open|visit|go to|browse|website|site)[\s,:]+/iu.test(command)) {
     const address = spokenAddress(target.replace(/^(?:сайт|ссылку|website|web page|site|link)[\s,:]+/iu, ''))
+    if (!/[.:]/u.test(address)) fail('Не узнал приложение. Поправьте команду или выберите приложение на экране.', 'I couldn’t match an app. Edit the command or pick an app on screen.')
     return validate('web', address.includes(':') ? address : 'https://' + address)
   }
   fail('Попробуйте «Открой YouTube Music», «Позвони маме» или «Заметка: купить краски».', 'Try “Open YouTube Music”, “Call Mom” or “Note, buy paint”.')

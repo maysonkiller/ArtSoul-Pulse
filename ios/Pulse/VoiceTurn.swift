@@ -4,6 +4,12 @@ import Foundation
 /// IDs correlate JS promises only. They are never credentials or authorization.
 struct VoiceTurn: Equatable {
     enum Failure: String { case denied, unavailable }
+    enum Phase: String, CaseIterable { case starting, listening, hearing, processing }
+
+    func progress(_ phase: Phase) -> [String: Any]? {
+        guard let id else { return nil }
+        return ["id": id.wireValue, "phase": phase.rawValue]
+    }
 
     enum ID: Equatable {
         case string(String)

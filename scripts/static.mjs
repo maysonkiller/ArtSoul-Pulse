@@ -17,7 +17,7 @@ const publicFiles = [
   'alarm.css', 'alarm.js', 'app.js', 'app.webmanifest', 'companion.css', 'companion.js',
   'controls.js', 'core.js', 'device.css', 'device.js', 'icon-192.png', 'icon-512.png', 'index.html',
   'locale.js', 'mark.svg', 'media.css', 'media.js', 'phrases.js', 'plan.js',
-  'style.css', 'ui.js', 'vault.js', 'voice.js'
+  'style.css','local-listen.js','mic-test.js','workspace.js','launcher.js', 'ui.js', 'vault.js', 'voice.js'
 ]
 async function source(base, name) {
   const file = new URL(name, base)
@@ -25,13 +25,14 @@ async function source(base, name) {
   return readFile(file)
 }
 
-function staticHtml(template) {
+function staticHtml(template, speech) {
   const policy = [
     "default-src 'self'", "script-src 'self'", "style-src 'self'", "worker-src 'self'",
     "manifest-src 'self'", "connect-src 'none'", "img-src 'self' blob: data:", "media-src 'self' blob: data:",
     "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-src 'none'"
   ].join('; ')
   const head = [
+    ...(speech?['<meta name="pulse-asr" content="vosk">']:[]),
     `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
     '<meta name="pulse-static" content="yes">',
     '<meta name="mobile-web-app-capable" content="yes">'
@@ -50,16 +51,16 @@ async function serviceWorker(files) {
   const worker = await source(pwa, 'sw.js')
   const hashes = Object.fromEntries([...files].map(([name, bytes]) => [name, sha256(bytes)]))
   const config = 'const hashes = ' + JSON.stringify(hashes) + '\n' +
-    'const routes = ' + JSON.stringify(['install', ...Object.keys(routes)]) + '\n'
+    'const routes = ' + JSON.stringify(['install','listen','workspace', ...Object.keys(routes)]) + '\n'
   return marker + `const version = '${sha256(config + worker)}'\n` + config + worker
 }
 
-export async function exportStatic(directory) {
+export async function exportStatic(directory, speech=false) {
   const output = resolve(directory)
   const files = new Map()
   for (const name of publicFiles) files.set(name, await source(www, name))
   for (const name of ['register.js', ...sizes.map(appleIcon)]) files.set(name, await source(pwa, name))
-  files.set('index.html', staticHtml(files.get('index.html')))
+  files.set('index.html', staticHtml(files.get('index.html'),speech))
   const manifest = JSON.parse(files.get('app.webmanifest'))
   // An explicit id is relative to the origin. Default it to start_url so
   // that separate Pages projects on one origin have distinct identities.
@@ -84,5 +85,5 @@ export async function exportStatic(directory) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   if (process.argv.length !== 3 || !process.argv[2]) throw Error('Usage: node scripts/static.mjs <directory>')
   const output = resolve(process.argv[2])
-  console.log(`Pulse static export: ${await exportStatic(output)} files in ${output}`)
+  console.log(`Pulse static export: ${await exportStatic(output,process.env.PULSE_WEB_SPEECH==='1')} files in ${output}`)
 }

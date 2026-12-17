@@ -26,6 +26,26 @@ final class LauncherApp {
             | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
     }
 
+    private static boolean eligible(Context context, ActivityInfo info) {
+        return info != null && info.exported && info.enabled && info.permission == null
+            && info.applicationInfo != null && info.applicationInfo.enabled
+            && (info.applicationInfo.flags & ApplicationInfo.FLAG_SUSPENDED) == 0
+            && !context.getPackageName().equals(info.packageName);
+    }
+
+    static Intent mainForPackage(Context context, String packageName) {
+        Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage(packageName);
+        for (ResolveInfo item : context.getPackageManager().queryIntentActivities(query, 0)) {
+            ActivityInfo info = item.activityInfo;
+            if (eligible(context, info) && packageName.equals(info.packageName)) {
+                return Intent.makeMainActivity(new ComponentName(info.packageName, info.name))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            }
+        }
+        return null;
+    }
+
     static LauncherApp resolve(Context context, String spoken) {
         String wanted = VoiceCommand.appLabel(spoken);
         if (wanted.isEmpty()) return null;
@@ -34,10 +54,7 @@ final class LauncherApp {
         Map<ComponentName, LauncherApp> matches = new LinkedHashMap<>();
         for (ResolveInfo item : manager.queryIntentActivities(query, 0)) {
             ActivityInfo info = item.activityInfo;
-            if (info == null || !info.exported || !info.enabled || info.permission != null
-                    || info.applicationInfo == null || !info.applicationInfo.enabled
-                    || (info.applicationInfo.flags & ApplicationInfo.FLAG_SUSPENDED) != 0
-                    || context.getPackageName().equals(info.packageName)) continue;
+            if (!eligible(context, info)) continue;
             CharSequence title = item.loadLabel(manager);
             if (title == null || !wanted.equals(VoiceCommand.appLabel(title.toString()))) continue;
             ComponentName name = new ComponentName(info.packageName, info.name);

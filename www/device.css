@@ -33,3 +33,17 @@
 .offline-badge{display:none;font-size:.91rem}
 .offline-badge svg{flex-shrink:0}
 @media(max-width:370px){.device-row{gap:8px}.device-group{padding-inline:10px}.device-links .quiet{gap:4px}.device-links{justify-content:space-around}}
+.mic-test [hidden]{display:none!important}.mic-test meter{width:100%}.mic-test h2,.local-pack h2{margin-top:0}
+.mic-test,.local-pack{margin-bottom:19px}
+#micDisplay{margin:13px 0}
+#prompt{overflow-wrap:anywhere}
+.voice-links,.tg-filters{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.voice-links{margin-bottom:-10px}
+.voice-links button{color:var(--mint)}
+.tg-filters{justify-content:flex-start}
+.tg-filters button{padding:9px 13px;border:1px solid var(--border);background:var(--panel);font-size:.875rem}
+#voice-help{padding:14px 0 0;color:#e3ddfe;overflow-wrap:anywhere}
+#voice-help .secondary{margin-bottom:0}
+#pack-state{color:var(--mint)}
+#voice-check audio{max-width:100%}
+@media (max-width:360px){.topControls{gap:3px}.brand{font-size:1.13rem}.status{padding-inline:7px}.device-links .quiet{font-size:.82rem}}

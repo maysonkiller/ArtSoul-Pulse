@@ -20,7 +20,19 @@
 #alarm-state{margin:10px 0;font-size:.95rem;line-height:1.45}
 #alarm-state.success{color:var(--mint);background:#193335;padding:12px 14px;border-radius:14px}
 #alarm-set{display:flex;width:100%;margin:12px 0;min-height:50px}
-#shortcut-setup summary{font-weight:550;line-height:1.4;cursor:pointer}
+#shortcut-options{scroll-margin-top:16px}
+#shortcut-options summary{font-weight:550;line-height:1.4;cursor:pointer}
+#shortcut-options details{margin:10px 0}
+#shortcut-options details[open]{border-color:#445169}
+#shortcut-options button{width:100%;margin:7px 0;overflow-wrap:anywhere}
+#shortcut-ready{flex-direction:column;gap:4px;padding-block:12px}
+#shortcut-target{font-size:.875rem;font-weight:450;color:var(--mint)}
+#shortcut-target:empty{display:none}
+#shortcut-reset{color:var(--mint);line-height:1.4}
+#shortcut-siri summary{color:#c6c3ff}
+#shortcut-siri p{margin:10px 0}
+#siri-command{font-size:1.1rem;color:var(--mint);font-weight:550;-webkit-user-select:text;user-select:text}
+#siri-command:empty{display:none}
 #shortcut-setup ol{padding-left:22px;line-height:1.5}
 #shortcut-setup li+li{margin-top:10px}
 #sleep-time.long{font-size:clamp(1.7rem,8.5vw,3.2rem)}

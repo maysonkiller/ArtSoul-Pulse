@@ -11,7 +11,7 @@ final class BundleTests: XCTestCase {
         config.websiteDataStore = .nonPersistent()
         let delegate = PageLoad()
         for name in ["pickPhone", "pulseListen", "pulseStopListening", "pulseSetAlarm", "pulseShowAlarms",
-                     "pulseCapabilities", "pulseSettings"] {
+                     "pulseCapabilities", "pulseSettings", "pulseLaunch"] {
             config.userContentController.add(delegate, name: name)
         }
         let browser = WKWebView(frame: .zero, configuration: config)
@@ -71,7 +71,7 @@ final class BundleTests: XCTestCase {
         let input = VoiceInput()
         var delivered: [String] = []
         input.resignActive()
-        input.start { text, error in
+        input.start(progress: { _ in XCTFail("Inactive dictation cannot report progress.") }) { text, error in
             XCTAssertNil(error)
             delivered.append(text)
         }

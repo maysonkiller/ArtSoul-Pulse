@@ -15,11 +15,12 @@ final class Gate: UIViewController {
     private var alarmReview: PulseAlarmRequest?
     private var afterAlarmPrompt: (() -> Void)?
     private var handlers: [String] {
-        ["pickPhone", "pulseListen", "pulseStopListening"] + CapabilityRequest.allCases.map(\.rawValue) +
+        ["pickPhone", "pulseListen", "pulseStopListening", "pulseLaunch"] + CapabilityRequest.allCases.map(\.rawValue) +
             (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms"])
     }
     private let speech = VoiceInput()
     private var voiceTurn: VoiceTurn?
+    private var voiceCommandUntil: ContinuousClock.Instant?
     private var pendingVoiceReset: (() -> Void)?
     private var confirm: ((Bool) -> Void)?
     private var frameDownload: WKDownload?
@@ -100,6 +101,7 @@ final class Gate: UIViewController {
     }
 
     func resignActive() {
+        voiceCommandUntil = nil
         speech.resignActive()
     }
 
@@ -183,6 +185,7 @@ final class Gate: UIViewController {
     private func cancelVoice() {
         speech.cancel()
         voiceTurn = nil
+        voiceCommandUntil = nil
         pendingVoiceReset = nil
     }
 
@@ -196,6 +199,7 @@ final class Gate: UIViewController {
         }
         pendingVoiceReset = nil
         voiceTurn = nil
+        if error == nil, !text.isEmpty { voiceCommandUntil = .now + .seconds(4) }
         // Capture the ID in the payload before crossing the asynchronous JS boundary.
         send("pulse-voice", value: turn.detail(text, error: error))
     }
@@ -207,6 +211,43 @@ final class Gate: UIViewController {
             arguments: ["eventName": event, "value": value], in: nil, in: .page,
             completionHandler: nil
         )
+    }
+
+    private func launch(_ target: PulseLaunch, from browser: WKWebView) {
+        guard active, ready, web === browser, browser.url == Assets.entry,
+              presentedViewController == nil, confirm == nil, alarmReview == nil else { return }
+        // A final dictation result arrives after the original tap expires. Give
+        // that local turn a single short window to open a fixed destination.
+        let dictated = voiceCommandUntil.map { ContinuousClock.Instant.now < $0 } ?? false
+        voiceCommandUntil = nil
+        if dictated {
+            leavePulse(for: target.url, fallback: target.fallback)
+            return
+        }
+        // Use WebKit's isolated world so page scripts cannot replace this check.
+        browser.evaluateJavaScript("navigator.userActivation?.isActive === true",
+                                   in: nil, in: .defaultClient) { [weak self, weak browser] result in
+            guard let self, let browser, self.web === browser, self.ready, self.active,
+                  browser.url == Assets.entry, self.presentedViewController == nil,
+                  self.confirm == nil, self.alarmReview == nil else { return }
+            guard case .success(let value) = result, value as? Bool == true else {
+                self.send("pulse-launch", value: ["kind": target.rawValue, "status": "blocked"])
+                return
+            }
+            self.leavePulse(for: target.url, fallback: target.fallback)
+        }
+    }
+
+    private func leavePulse(for url: URL, fallback: URL? = nil) {
+        lock()
+        UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+            guard !opened, let self, self.web == nil, self.context == nil else { return }
+            if let fallback, self.active {
+                self.leavePulse(for: fallback)
+            } else {
+                self.status.text = String(localized: "iOS could not open this link. Check that the app is available.")
+            }
+        }
     }
 }
 
@@ -272,17 +313,17 @@ extension Gate: WKNavigationDelegate {
         decisionHandler(.cancel)
 
         guard let link = Handoff(url) else { return }
+        if let target = link.homeScreen {
+            launch(target, from: browser)
+            return
+        }
 
-        // Even a synthetic click on a real link cannot confirm this native alert.
+        // Recipients, queries and all other sites still need native approval.
         let prompt = UIAlertController(title: link.title, message: link.recipient, preferredStyle: .alert)
         prompt.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         prompt.addAction(UIAlertAction(title: String(localized: "Open"), style: .default) { [weak self, weak browser] _ in
             guard let self, let browser, self.web === browser, self.ready, self.active else { return }
-            self.lock()
-            UIApplication.shared.open(link.url, options: [:]) { [weak self] opened in
-                guard !opened, let self, self.web == nil else { return }
-                self.status.text = String(localized: "iOS could not open this link. Check that the app is available.")
-            }
+            self.leavePulse(for: link.url)
         })
         present(prompt, animated: true)
     }
@@ -292,6 +333,10 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard ready, message.frameInfo.isMainFrame, let browser = web,
               message.webView === browser, browser.url == Assets.entry else { return }
+        if message.name == "pulseLaunch" {
+            if let target = PulseLaunch(body: message.body) { launch(target, from: browser) }
+            return
+        }
         if let request = CapabilityRequest(name: message.name, body: message.body) {
             guard active else { return }
             switch request {
@@ -321,7 +366,11 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
             cancelVoice()
             voiceTurn = turn
             guard active, presentedViewController == nil else { finishVoice(""); return }
-            speech.start(locale: turn.locale) { [weak self, weak browser] text, error in
+            speech.start(locale: turn.locale, progress: { [weak self, weak browser] phase in
+                guard let self, let browser, self.web === browser, self.voiceTurn == turn,
+                      let detail = turn.progress(phase) else { return }
+                self.send("pulse-voice-progress", value: detail)
+            }) { [weak self, weak browser] text, error in
                 guard let self, let browser, self.web === browser, self.ready, self.voiceTurn == turn else { return }
                 self.finishVoice(text, error: error)
             }

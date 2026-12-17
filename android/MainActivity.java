@@ -317,6 +317,20 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> reviewApp(label));
         }
 
+        @JavascriptInterface public boolean launchKnown(String kind) {
+            KnownLaunch app = KnownLaunch.parse(kind);
+            if (app == null) return false;
+            try {
+                if (!mayAct()) return false;
+                Intent intent = app.resolve(getApplicationContext());
+                if (intent == null || !mayAct()) return false;
+                // This synchronous bridge runs on a WebView thread. Use a NEW_TASK
+                // handoff from the application context without waiting on the UI.
+                getApplicationContext().startActivity(intent);
+                return true;
+            } catch (RuntimeException unavailable) { return false; }
+        }
+
         @JavascriptInterface public void openMusic(String kind, String query) {
             runOnUiThread(() -> openMusicSearch(kind, query));
         }
@@ -381,6 +395,7 @@ public final class MainActivity extends Activity {
         // Keep this turn's locale through both the permission prompt and a service fallback.
         NativeLanguage turn = deviceLocale ? language.forDeviceDictation(this) : language;
         dictation = new Dictation(turn, id);
+        voiceProgress(dictation, "starting", "");
         Microphone access = device.microphone();
         if (access == Microphone.MISSING || access == Microphone.UNKNOWN) {
             finishDictation("", "unavailable");
@@ -391,10 +406,21 @@ public final class MainActivity extends Activity {
             // Never launch it as a way around a refusal in Pulse.
             begin(Request.VOICE, SpeechInput.request(turn));
         } else if (access == Microphone.GRANTED) {
-            microphone.start(turn);
+            startDictation(dictation);
         } else if (access.canAsk()) {
             begin(Request.PERMISSION, null);
         }
+    }
+
+    private void startDictation(Dictation turn) {
+        microphone.start(turn.language, turn.id == null ? null :
+            (phase, text) -> voiceProgress(turn, phase, text));
+    }
+
+    private void voiceProgress(Dictation turn, String phase, String text) {
+        if (turn != dictation || turn.id == null || !mayAct()) return;
+        event("pulse-voice-progress", "{id:" + JSONObject.quote(turn.id)
+            + ",phase:" + JSONObject.quote(phase) + ",text:" + JSONObject.quote(text) + "}");
     }
 
     private void finishDictation(String text, String error) {
@@ -639,7 +665,7 @@ public final class MainActivity extends Activity {
             }
             if (voiceError != null) finishDictation("", voiceError);
             else if (!micPermission()) finishDictation("", "denied");
-            else if (microphone.available()) microphone.start(dictation.language);
+            else if (microphone.available()) startDictation(dictation);
             else begin(Request.VOICE, SpeechInput.request(dictation.language));
         } else if (kind == Request.VOICE) {
             // Closing the system recognizer must also stop the standby loop.

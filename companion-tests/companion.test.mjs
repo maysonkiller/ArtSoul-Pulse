@@ -5,9 +5,12 @@ import {JSDOM} from 'jsdom'
 import {createDialogue, mountCompanion} from '../www/companion.js'
 import {quick} from '../www/controls.js'
 import {interpret} from '../www/core.js'
+import {createVoice} from '../www/voice.js'
 
 const chat = createDialogue()
 assert.match(chat('Привет!').answer, /Искра/)
+assert.match(chat('Алло, Галя.', {useModel:true}).answer, /Я на связи/)
+assert.match(chat('Алло, Галя, привет!', {useModel:true}).answer, /Искра/)
 assert.match(chat('Меня зовут Алёна').answer, /Алёна/)
 assert.match(chat('Как меня зовут?').answer, /Алёна/)
 assert.doesNotMatch(createDialogue()('Как меня зовут?').answer, /Алёна/)
@@ -45,6 +48,7 @@ assert.equal(chat('Подскажи мне рецепт супа', {useModel:tru
 assert.ok(!chat('Подскажи мне рецепт супа').prompt)
 for (const [command, title] of [
   ['Открой карты', 'Карты'], ['Точка, открой журнал', 'Журнал'], ['Открой входящие', 'Входящие'],
+  ['Алло, Галя, настрой голос', 'Настройка голоса'], ['Задача для ПК, запусти тесты', 'Задача для ИИ'],
   ['Открой настройки', 'Настройки'], ['Заметка: купи хлеб', 'Заметка'], ['Позвони маме', 'Контакт'],
   ['Открой YouTube', 'YouTube'], ['Погода в Вильнюсе', 'Погода']
 ]) {
@@ -108,7 +112,8 @@ assert.equal(scrollPosition, 830)
 assert.equal(log.childElementCount, initialLength)
 send('Повтори')
 assert.match(log.lastChild.textContent, /Ольга/)
-send('Открой YouTube')
+// A bare app name needs a tap. An explicit request to open it is tested below.
+send('YouTube')
 assert.ok(review())
 const currentCard = review()
 send('Прокрути вверх')
@@ -165,8 +170,8 @@ assert.equal(phase(), 'listening')
 assert.equal(count, calls + 2)
 mic.resolve('Открой YouTube Music')
 await later()
-assert.ok(review())
-tts(true)
+assert.equal(review(), null)
+assert.equal(commands.pop(), 'Открой YouTube Music')
 await wait(365)
 assert.equal(phase(), 'idle')
 assert.equal(count, calls + 2)
@@ -227,6 +232,9 @@ await later()
 assert.equal(loads, 1)
 assert.match($('#iskraMode').textContent, /ИИ/)
 send('Искра, открой музыку')
+assert.equal(commands.pop(), 'Искра, открой музыку')
+assert.equal(review(), null)
+send('Искра, открой YouTube Music и найди джаз')
 assert.ok(review())
 send('Мой пароль 98765')
 assert.equal(requests.length, 0)
@@ -292,5 +300,114 @@ try {
   close()
   mock.timers.reset()
 }
+
+// Chrome on an iPhone may expose speech recognition but end a turn without
+// a final result. Test the actual voice adapter with a simulated browser.
+delete window.PulseAndroid
+Object.defineProperty(window.navigator, 'userAgent', {value:'iPhone CriOS/123.0'})
+let attempts = 0, setup = 0, rec
+globalThis.confirm = () => true
+window.webkitSpeechRecognition = class {
+  start() { attempts++; rec = this }
+  abort() {}
+}
+window.PulseLocalSpeech = {enabled:() => false}
+const voice = createVoice(window)
+const say = (transcript, isFinal) => rec.onresult({results:[{0:{transcript}, isFinal}]})
+const spokenReplies = []
+let allowAudio = false
+commands = []
+close = mountCompanion($('main'), {
+  back(){}, notify(){}, execute:text => commands.push(text),
+  canListen:voice.canListen, canAutoListen:voice.canAutoListen,
+  listen:status => voice.listen(false, status), stopVoice:voice.stopVoice,
+  speak(text) { spokenReplies.push(text); return Promise.resolve(allowAudio) },
+  startStandby:() => assert.fail('Unexpected standby'),
+  openVoiceSetup:() => { setup++ }
+})
+assert.equal($('#iskraLive').hidden, true)
+assert.equal($('#iskraStandby').hidden, true)
+tap('Live')
+tap('Standby')
+assert.equal(attempts, 0)
+tap('Talk')
+assert.match($('#iskraState').textContent, /микрофон/)
+rec.onstart()
+assert.match($('#iskraState').textContent, /Слушаю/)
+rec.onspeechstart()
+assert.match($('#iskraState').textContent, /Слышу/)
+say('Открой камеру', false)
+assert.equal($('#iskraPartial').textContent, 'Открой камеру')
+assert.equal($('#iskraLog').textContent, '')
+assert.deepEqual(commands, [])
+say('пароль 52346', false)
+assert.equal($('#iskraPartial').textContent, '')
+const staleResult = rec.onresult
+tap('Stop')
+staleResult({results:[{0:{transcript:'Открой камеру'}, isFinal:true}]})
+await later()
+assert.deepEqual(commands, [])
+
+for (const text of ['Алло, Галя, открой мне YouTube Music!', 'Открой мне камеру', 'Открой мне звук', 'Открой сообщения', 'Открой Telegram']) {
+  tap('Talk')
+  say(text, true)
+  await later()
+  assert.equal(phase(), 'idle')
+  assert.deepEqual(commands, [text])
+  assert.equal(review(), null)
+  commands = []
+}
+for (const text of ['Открой YouTube Music и найди джаз', 'Открой Telegram @example', 'Позвони маме', 'СМС 0000000',
+  'Открой https://example.org/', '{"pulse":1,"kind":"camera","value":""}', 'Открой карты']) {
+  send(text)
+  assert.ok(review(), text)
+  assert.deepEqual(commands, [])
+}
+send('Алло, Галя, открой мой банк')
+assert.deepEqual(commands, [])
+assert.equal(review(), null)
+assert.doesNotMatch($('#iskraLog').textContent, /банк/)
+
+tap('Talk')
+say('Открой сообщения', false)
+rec.onaudioend()
+assert.match($('#iskraState').textContent, /результат/)
+rec.onend()
+await later()
+const failedAttempts = attempts
+assert.equal(phase(), 'idle')
+assert.deepEqual(commands, [])
+assert.equal($('#iskraPartial').textContent, '')
+assert.equal($('#iskraText').value, '')
+assert.equal(document.activeElement, $('#iskraText'))
+assert.equal($('#iskraVoiceNote').hidden, false)
+assert.match($('#iskraVoiceNote').textContent, /не завершилось.*клавиатуры/)
+assert.equal($('#iskraVoiceSetup').hidden, false)
+assert.match($('#iskraTalk').textContent, /Диктовка/)
+$('#iskraText').blur()
+tap('Orb')
+assert.equal(attempts, failedAttempts)
+assert.equal(document.activeElement, $('#iskraText'))
+send('Алло, Галя!')
+await later()
+const reply = $('#iskraLog').lastChild.textContent
+assert.match(reply, /на связи/)
+assert.deepEqual(spokenReplies, [reply])
+assert.match($('#iskraVoiceNote').textContent, /Звук.*Озвучить/)
+allowAudio = true
+tap('Replay')
+await later()
+assert.deepEqual(spokenReplies, [reply, reply])
+assert.equal($('#iskraVoiceNote').hidden, true)
+assert.equal(attempts, failedAttempts)
+tap('Clear')
+tap('Replay')
+await later()
+assert.match(spokenReplies.at(-1), /Звук работает/)
+tap('VoiceSetup')
+assert.equal(setup, 1)
+assert.deepEqual(commands, [])
+close()
+delete globalThis.confirm
 window.close()
 console.log('PASS — Искра: Russian dialogue, explicit reviews, voice loop, stop, session isolation and model lifecycle.')

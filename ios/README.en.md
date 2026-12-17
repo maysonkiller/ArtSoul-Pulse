@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.6.0 for iPhone and iPad
+# ArtSoul Pulse 0.7.0 for iPhone and iPad
 
 [Русская инструкция](README.md)
 
@@ -44,6 +44,8 @@ The PulseAlarmTests XCTest cases cover the 18 December 2026 target, stale or mal
 
 ## Language and voice
 
+The installed app uses iOS speech recognition. On the Pulse website in Chrome on iPhone, speech input depends on browser support. If the microphone button fails, tap the command field and use the iOS keyboard microphone. If the icon is missing, check **Settings → General → Keyboard → Enable Dictation**. Review the text before running the command.
+
 Tap **Language and Permissions** on the Pulse unlock screen. This opens the app’s system settings. Select English or Russian there for native prompts. If iOS hides the language setting, add both languages under **General → Language & Region**. Siri’s language is a separate iOS setting.
 
 The bundled interface can follow the app language or use the manual selection in Pulse. Ordinary dictation uses the selected locale. English supports multiple regional variants with US English as a fallback. Russian uses `ru-RU`.
@@ -73,6 +75,8 @@ iOS handles Siri activation. Pulse has no background listener. Both actions requ
 
 ## What to check on a device
 
+Try “Open Telegram,” “Open Messages,” “Open YouTube,” “Open YouTube Music” or “Open Apple Music.” Pulse opens the app or its website without providing a recipient or message. If iOS cannot open Telegram, Pulse tries its web version. Pulse locks before leaving the app. It cannot read chats or send messages.
+
 - Try both Siri actions after a cold launch, while locked, and with Pulse open. Check that the input stays editable and the companion waits for an explicit microphone action.
 - Deny each permission, cancel a turn, interrupt with a call and background the app. Check that returning does not restart the microphone. Try the opposite language inside Pulse and confirm that the next dictation follows it. Dictate a personal command with a different first iOS language, then confirm ordinary dictation still follows the app setting.
 - Select a contact with two numbers. Only the chosen number should reach Pulse. Cancel the call and leave a message or email draft without sending.
@@ -82,6 +86,10 @@ iOS handles Siri activation. Pulse has no background listener. Both actions requ
 The built-in web interface is served from the app bundle, without a network listener. The native app and Safari use separate storage. App switching hides the interface, but an active screen can still be recorded. This prototype has no independent security audit or remote session revocation.
 
 ## Device checks and dictation bridge
+
+For an explicit local command, call `window.webkit.messageHandlers.pulseLaunch.postMessage({kind})` with `telegram`, `sms`, `youtube`, `music` or `apple`. The optional `value` field must be an empty string. Without a WebKit user gesture or a just-completed dictation turn, the shell emits `pulse-launch` with `{kind, status: "blocked"}`. Recipients, queries and Telegram usernames still require separate review and approval.
+
+The `pulse-voice-progress` event contains only `id` and `phase` in its `detail`. The phase is `starting`, `listening`, `hearing` or `processing`. The event contains no partial transcript or audio.
 
 From the device check screen, call `window.webkit.messageHandlers.pulseCapabilities.postMessage({})`. The `pulse-capabilities` event contains `platform: "ios"`, permission states `mic`, `speech`, `alarm` and booleans `call`, `contacts`, `settings` in its `detail`. Permission states are `granted`, `prompt`, `denied`, `unavailable` or `unknown`. The `contacts` flag indicates system phone picker support. When the user taps the settings button, call `window.webkit.messageHandlers.pulseSettings.postMessage({})`. Both handlers accept only an empty object.
 

@@ -39,5 +39,72 @@ with sync_playwright() as pw:
         assert page.input_value('#alarm-time')=='05:00'
         print('PASS',locale,width,hh,'chat, countdown, review after midnight',page.inner_text('#sleep-date'))
         page.close()
+    # Simulate the Chrome/iPhone API surface without using an actual device,
+    # opening a microphone, navigating to another service or playing audio.
+    page=browser.new_page(locale='ru-RU',reduced_motion='reduce',is_mobile=True,has_touch=True,
+                          viewport={'width':320,'height':660}, user_agent='iPhone CriOS/123.0')
+    page.route('**/*',local)
+    page.on('pageerror',lambda e: errors.append(str(e)))
+    page.set_default_timeout(3700)
+    page.add_init_script("""
+      window.confirm=()=>true
+      window.attempts=0
+      window.SpeechRecognition=class {
+        start(){window.attempts++;window.rec=this;this.onstart()}
+        abort(){}
+      }
+      window.replies=[]
+      Object.defineProperty(window,'speechSynthesis',{value:{
+        speak(utterance){
+          replies.push(utterance.text)
+          if(replies.length===1)utterance.onerror()
+          else utterance.onend()
+        },
+        cancel(){}
+      }})
+    """)
+    page.goto('https://pulse.test/?open=companion')
+    page.wait_for_selector('#iskraTalk')
+    assert not page.is_visible('#iskraLive')
+    page.click('#iskraTalk')
+    page.evaluate("rec.onresult({results:[{0:{transcript:'Открой камеру'},isFinal:false}]})")
+    assert page.inner_text('#iskraPartial')=='Открой камеру'
+    assert not page.is_visible('#iskraLog')
+    page.evaluate("rec.onend()")
+    page.wait_for_selector('#iskraVoiceNote')
+    assert 'клавиатуры' in page.inner_text('#iskraVoiceNote')
+    assert not page.input_value('#iskraText')
+    page.click('#iskraTalk')
+    assert page.evaluate('attempts')==1
+    assert page.evaluate("document.activeElement.id")== 'iskraText'
+    page.fill('#iskraText','Алло, Галя!')
+    page.click('#iskraSend')
+    page.wait_for_selector('#iskraVoiceNote')
+    assert 'Озвучить' in page.inner_text('#iskraVoiceNote')
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert page.locator('#iskraVoiceNote').bounding_box()['y'] < page.locator('nav').bounding_box()['y']
+    page.click('#iskraReplay')
+    assert page.evaluate("replies.length===2 && replies[0]===replies[1] && replies[0].includes('на связи')")
+    assert not page.is_visible('#iskraVoiceNote')
+    print('PASS simulated iPhone browser, partial result, keyboard dictation, voice replay')
+    # A final result can arrive well after transient browser activation expires.
+    # Intercept the only HTTPS destination locally. Never invoke an OS picker.
+    page.add_init_script("Object.defineProperty(navigator,'userActivation',{value:{isActive:false}})")
+    page.route('https://music.youtube.com/',lambda route:route.fulfill(body='Offline test',content_type='text/plain'))
+    for text,selector in [
+        ('Открой мне камеру', '.pm-media[data-mode=camera]'),
+        ('Открой мне звук', '.pm-media[data-mode=audio]'),
+        ('Открой сообщения', '#launch-go[href="sms:"]'),
+        ('Алло, Галя, открой мне YouTube Music', None)
+    ]:
+        page.goto('https://pulse.test/?open=companion')
+        page.click('#iskraTalk')
+        page.evaluate("text=>rec.onresult({results:[{0:{transcript:text},isFinal:true}]})",text)
+        if selector:
+            page.wait_for_selector(selector)
+        else:
+            page.wait_for_url('https://music.youtube.com/')
+        print('PASS',text)
+    page.close()
     assert not errors,errors
     browser.close()

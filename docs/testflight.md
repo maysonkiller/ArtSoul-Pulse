@@ -32,13 +32,13 @@
 
 ## Дополнительно для владельца GitHub
 
-[Pulse TestFlight](../.github/workflows/testflight.yml) предназначен для повторных сборок. Запуск вручную доступен владельцу `maysonkiller/ArtSoul-Pulse` из `main`. Автоматической рассылки приглашений в этом процессе нет.
+[Pulse TestFlight](../.github/workflows/testflight.yml) предназначен для повторных сборок. Запуск вручную доступен владельцу `OWNER/ArtSoul-Pulse` из `main`. Автоматической рассылки приглашений в этом процессе нет.
 
 1. Защитите `main` от непроверенных изменений. В **Settings → Environments** создайте `testflight`. В **Deployment branches and tags** разрешите только ветку `main` без тегов. Настройте проверку владельцем перед выдачей секретов. Проверяйте SHA, код сборки и workflow до подтверждения. Без такой защиты используйте Xcode.
 2. Задайте переменные и секреты **только внутри окружения** по [таблице ниже](#testflight-environment). Для ручной подписи экспортируйте из Связки ключей **Apple Distribution** вместе с закрытым ключом в защищённый паролем файл P12. В Apple Developer создайте профиль **App Store Connect** для этого сертификата и точного Bundle ID. Только для отправки из Actions нужен отдельный командный ключ App Store Connect API с ролью **Developer**. Такой ключ действует на все приложения команды. Если это неприемлемо, загружайте через Xcode.
 3. Откройте **Actions → Pulse TestFlight → Run workflow**, выберите `main` и новый номер сборки от 1 до 9999. Первый запуск с выключенным **Send the verified build** проверяет подпись и содержимое IPA без отправки. Для загрузки запустите ещё раз с тем же SHA и ещё не использованным в Apple номером, включив отправку. Версия в `ios/project.yml` должна совпадать с `package.json`. После загрузки проверьте TestFlight.
 
-Для файлов Base64 используйте на доверенном Mac `base64 -i /путь/к/файлу | gh secret set ИМЯ_СЕКРЕТА --env testflight --repo maysonkiller/ArtSoul-Pulse` с настроенным GitHub CLI. Base64 обратим. Храните файлы вне репозитория. Не отправляйте ключи, пароли и коды в чат, в задачи или посторонним сервисам подписи.
+Для файлов Base64 используйте на доверенном Mac `base64 -i /путь/к/файлу | gh secret set ИМЯ_СЕКРЕТА --env testflight --repo OWNER/ArtSoul-Pulse` с настроенным GitHub CLI. Base64 обратим. Храните файлы вне репозитория. Не отправляйте ключи, пароли и коды в чат, в задачи или посторонним сервисам подписи.
 
 ## English
 
@@ -66,9 +66,9 @@ Verify installation on an iPhone. Builds expire up to 90 days after upload. Syst
 
 1. Protect `main` against unreviewed changes. In **Settings → Environments** create `testflight`. Limit deployment to the `main` branch with no tags. Require owner review before releasing secrets. Inspect the commit, build code and workflow before approval. Use Xcode if these protections are unavailable.
 2. Set the environment values below. Export the **Apple Distribution** identity including the private key from Keychain Access as a password-protected P12. Create an **App Store Connect** provisioning profile for that certificate and exact Bundle ID. Upload from Actions also requires a dedicated App Store Connect **team** API key with the **Developer** role. Team keys cover every app in the team. Use Xcode if you cannot grant that scope.
-3. As the owner of `maysonkiller/ArtSoul-Pulse`, open **Actions → Pulse TestFlight → Run workflow** on `main`. Choose a fresh build number from 1 to 9999. Leave **Send the verified build** off to sign, export and verify locally on the runner. To upload, start a new run at the same commit with the still-unused build number and enable sending. The version in `ios/project.yml` must match `package.json`. Check processing and invitations in TestFlight.
+3. As the owner of `OWNER/ArtSoul-Pulse`, open **Actions → Pulse TestFlight → Run workflow** on `main`. Choose a fresh build number from 1 to 9999. Leave **Send the verified build** off to sign, export and verify locally on the runner. To upload, start a new run at the same commit with the still-unused build number and enable sending. The version in `ios/project.yml` must match `package.json`. Check processing and invitations in TestFlight.
 
-On a trusted Mac with GitHub CLI configured, use `base64 -i /path/to/file | gh secret set SECRET_NAME --env testflight --repo maysonkiller/ArtSoul-Pulse`. Base64 is reversible. Keep files outside the repository. Never share keys, passwords or codes in chat, issues or with outside signing services.
+On a trusted Mac with GitHub CLI configured, use `base64 -i /path/to/file | gh secret set SECRET_NAME --env testflight --repo OWNER/ArtSoul-Pulse`. Base64 is reversible. Keep files outside the repository. Never share keys, passwords or codes in chat, issues or with outside signing services.
 
 ## testflight environment
 

@@ -44,7 +44,7 @@ export function readAccess(host, changed){
      host.webkit.messageHandlers.pulseCapabilities.postMessage({})
    }else{
      const web={platform:kind,contacts:!!host.navigator.contacts?.select,
-       speech:host.SpeechRecognition||host.webkitSpeechRecognition?'granted':'unavailable'}
+       speech:host.PulseLocalSpeech?.ready?.()||host.SpeechRecognition||host.webkitSpeechRecognition?'granted':'unavailable'}
      report(web)
      Promise.resolve(host.navigator.permissions?.query({name:'microphone'}))
        .then(p=>{if(p) report({...web,mic:p.state})}).catch(()=>{})
@@ -78,6 +78,7 @@ export function mountDevice(root,{go,voice,listen,notify}){
    '<p role="status" id="device-result" hidden></p>'+
    '<label class="save-voice"><input type="checkbox" role="switch" id="remember-voice"><span>'+t('Запомнить выбор для диктовки','Remember dictation consent')+
    '<small>'+t('Pulse перестанет спрашивать перед диктовкой. Сервис распознавания может обрабатывать голос вне телефона. Ожидание имени включается отдельно.','Skip the Pulse dictation prompt. Your speech provider may process audio off this device. Wake listening still needs separate consent.')+'</small></span></label>'+
+   (!isPhone?button('voice-check-link',i('mic')+t('Проверить запись и настроить голос','Test recording and set up voice')):'')+
    '<h2>'+t('Действия','Actions')+'</h2><div class="device-group">'+
    row('call','call',t('Звонок','Phone call'),t('Проверить ввод номера','Review a number'))+
    row('contacts','contact',t('Контакты','Contacts'),t('Выбрать один номер','Choose one number'))+
@@ -123,6 +124,7 @@ export function mountDevice(root,{go,voice,listen,notify}){
  put('photo',t('Выбор','Picker'))
  put('chat',window.PulseChatPlan?t('Вход','Sign in'):staticMode||isPhone?t('Текст','Text'):t('Очередь','Inbox'))
  bind('recheck',refresh)
+ if(!isPhone)bind('voice-check-link',()=>go('listen'))
  bind('try-mic',async()=>{
    if(testing){voice.stopVoice();return}
    const id=++turn
@@ -176,7 +178,7 @@ export function mountInstall(root,go){
     t('Подтвердите добавление. Откройте иконку Pulse.','Confirm, then open the Pulse icon.')+'</li></ol>'
  const guide=(name,open,content)=>'<details class="install-guide"'+(open?' open':'')+'><summary>'+name+'</summary>'+content+'</details>'
  const iosNote=t('Так устанавливается веб-версия. Будильник через AlarmKit и системный выбор контакта требуют подписанного приложения. Скачанный IPA через «Файлы» не устанавливается.','This adds the web app. AlarmKit and the iOS contact picker need a signed app. Files cannot install an unsigned IPA.')
- root.innerHTML='<section class="device-panel"><div class="install-title"><img src="./icon-192.png" width="72" height="72" alt=""><div><h1>ArtSoul Pulse</h1><p>'+label()+' · 0.6</p></div></div>'+
+ root.innerHTML='<section class="device-panel"><div class="install-title"><img src="./icon-192.png" width="72" height="72" alt=""><div><h1>ArtSoul Pulse</h1><p>'+label()+' · 0.7</p></div></div>'+
   (onPhone?'<h2>'+t('Pulse уже открыт как приложение','Pulse is running as an app')+'</h2>':
     '<h2>'+t('Добавить на главный экран','Add to Home Screen')+'</h2>')+
   (staticMode?'<p>'+t('Локальные команды и расчёт времени на сон доступны в этой версии. Для голосового ввода может потребоваться сеть.','This edition offers local commands and a sleep countdown. Voice input may require a connection.')+'</p><p class="offline-badge">'+i('check')+t('Основные экраны сохранены для работы без сети','Core screens are ready offline')+'</p>':'')+

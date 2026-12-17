@@ -12,7 +12,7 @@ async function bundle(name,names){
  const source=(await readFile('www/'+name+'.js','utf8')).replace(/^import .*$/gm,'').replace(/^export /gm,'')
  return 'const {'+names+'}=(()=>{\n'+source+'\nreturn {'+names+'}})();\n'
 }
-const shared=await bundle('locale','lang,locale,isEN,assistantName,stripName,t')
+const shared=await bundle('locale','lang,locale,isEN,assistantName,stripGreeting,stripName,t')
  +await bundle('alarm','parseAlarm,validateAlarm')
  +await bundle('core','labels,validate,uuid7')
 const server=await readFile('worker/index.js','utf8')

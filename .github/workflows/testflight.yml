@@ -23,7 +23,7 @@ concurrency:
 jobs:
   release:
     if: >-
-      github.repository == 'maysonkiller/ArtSoul-Pulse' &&
+      github.repository_id == '1501009858' &&
       github.ref == 'refs/heads/main' &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner
