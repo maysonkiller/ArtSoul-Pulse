@@ -4,7 +4,7 @@ import {quick,createStandby} from './controls.js'
 import {createPlanModel,planStatus} from './plan.js'
 import {normalizeRequest,isOpenRequest,isStructuredRequest,telegramSearch,readerAllowed,labels,validate,interpret,href,uuid7,screenFor,guard} from './core.js'
 import {takeHandoff,appURL,fromFragment,verifySite} from './handoff.js'
-import {mountAlarm,anchorAlarm,alarmFromLink,handoffAlarm,mountScheduled} from './alarm.js'
+import {mountAlarm,anchorAlarm,alarmFromLink,handoffAlarm,mountScheduled,alarmShift} from './alarm.js'
 import {mountCompanion} from './companion.js'
 import {attachLocalSpeech,modelPanel} from './local-listen.js'
 import {mountMicTest} from './mic-test.js'
@@ -46,7 +46,12 @@ async function recheckSite(){
  const ok=await verifySite(hosted)
  if(seq!==siteCheck||document.hidden)return
  if(ok){if(pausedTrust)tryResume();return}
+ await endWebSession()
+}
+async function endWebSession(){
+ siteCheck++
  siteOK=false
+ pausedTrust=false
  lock()
  await forgetTrust(profile).catch(()=>{})
  render('<h1>'+tr('Проверьте вход','Check sign-in')+'</h1><p>'+tr('Сеанс изменился или связь потеряна. Войдите снова.','Your session changed or the connection was lost. Sign in again.')+'</p><a class="primary" href="/" target="_top">'+tr('Проверить аккаунт','Check account')+'</a>')
@@ -167,6 +172,12 @@ async function tryResume(then=home){
  try{
   const v=await resume(profile,networkTag)
   if(stamp!==epoch||document.hidden||vault||!v)return false
+  // The account can change in another tab while the public IP is checked.
+  if(hosted&&!(await verifySite(hosted))){
+   if(stamp===epoch)await endWebSession()
+   return false
+  }
+  if(stamp!==epoch||document.hidden||vault)return false
   if(!sameAccount()){connectionChanged();return false}
   activateVault(v,then)
   return true
@@ -262,7 +273,7 @@ function login(then=home){
   busy=true;$('#enter').disabled=true;if($('#cancel'))$('#cancel').disabled=true
   try{
    if(hosted&&!(await verifySite(hosted))){
-    if(stamp===epoch){siteOK=false;ev.target.reset();render('<h1>'+tr('Войдите снова','Sign in again')+'</h1><a href="/" class="primary">'+tr('Проверить аккаунт','Check account')+'</a>')}
+    if(stamp===epoch){ev.target.reset();await endWebSession()}
     return
    }
    if(stamp!==epoch||document.hidden)return
@@ -270,7 +281,12 @@ function login(then=home){
    const promise=access($('#phrase').value,$('#pin').value,!exists,{profile,tagger,active:()=>stamp===epoch&&!document.hidden&&sameAccount()})
    ev.target.reset()
    const v=await promise
-   if(epoch!==stamp)return
+   if(epoch!==stamp||document.hidden)return
+   if(hosted&&!(await verifySite(hosted))){
+    if(stamp===epoch)await endWebSession()
+    return
+   }
+   if(epoch!==stamp||document.hidden)return
    if(!sameAccount())return connectionChanged()
    exists=true
    activateVault(v,then)
@@ -382,6 +398,10 @@ function execute(text,fromVoice=false){
   if(/^(?:назад|вернись назад|вернись|go back|back)$/.test(cmd))return home()
   if(/^(?:(?:открой |покажи )?(?:возможности телефона|разрешения|доступы|проверка телефона)|проверь (?:телефон|звук|микрофон|звонки|разрешения)|что (?:ты )?умеешь|(?:open )?(?:permissions|device check)|check (?:my )?(?:phone|microphone|sound|calls|permissions))$/.test(cmd))return route('device')
   if(/^(?:как установить(?: пульс| pulse)?|установка(?: пульса)?|how to install(?: pulse)?|install pulse)$/.test(cmd))return route('install')
+  if(section==='alarm'&&!isStructuredRequest(text)){
+   const delta=alarmShift(cmd)
+   if(delta)return respond(cleanup.shift(delta),fromVoice)
+  }
   const immediate=quick(raw)
   if(immediate)return respond(immediate,false)
   if(section==='alarm'&&/^(?:передай (?:будильник )?в часы|установи в (?:айфоне|ios)|поставь в (?:айфоне|ios)|установи будильник|set ios alarm|покажи подтверждение|сколько (?:мне )?(?:осталось )?(?:спать|времени|до будильника|времени до будильника)|how (?:long can i sleep|much (?:time|sleep) (?:is left|do i have))|time left|send (?:it |alarm )?to (?:the )?clock(?: app)?|show confirmation)$/.test(cmd)){
