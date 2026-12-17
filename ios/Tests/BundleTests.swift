@@ -17,8 +17,8 @@ final class BundleTests: XCTestCase {
         browser.navigationDelegate = delegate
         browser.load(URLRequest(url: Assets.entry))
         await fulfillment(of: [delegate.finished], timeout: 15)
-        let result = try await browser.callAsyncJavaScript("""
-            if (!window.isSecureContext || !window.crypto?.subtle) return false;
+        let script = """
+            if (!window.isSecureContext || !window.crypto?.subtle) throw Error('WebKit context or Web Crypto unavailable');
             const key = await crypto.subtle.generateKey({name:'AES-GCM',length:256}, false, ['encrypt']);
             await crypto.subtle.encrypt({name:'AES-GCM',iv:crypto.getRandomValues(new Uint8Array(12))}, key, new Uint8Array(4));
             await new Promise((resolve, reject) => {
@@ -27,17 +27,17 @@ final class BundleTests: XCTestCase {
               request.onerror = () => reject(request.error);
             });
             const core = await import(new URL('./core.js', document.baseURI).href);
-            if (core.validate('camera', '').kind !== 'camera') return false;
+            if (core.validate('camera', '').kind !== 'camera') throw Error('Core camera proposal failed');
             const companion = await import(new URL('./companion.js', document.baseURI).href);
             const alarm = await import(new URL('./alarm.js', document.baseURI).href);
             const dialogue = companion.createDialogue();
             const sentence = 'Поставь будильник на 5 утра на завтра';
             const early = new Date(2026, 11, 17, 4, 55);
             const proposal = dialogue(sentence, { now: early }).task;
-            if (proposal?.alarm?.value !== '2026-12-18 05:00') return false;
-            if (alarm.sleepDuration(proposal.alarm.at - early).digits !== '24:05:00') return false;
+            if (proposal?.alarm?.value !== '2026-12-18 05:00') throw Error('Wrong local day for tomorrow');
+            if (alarm.sleepDuration(proposal.alarm.at - early).digits !== '24:05:00') throw Error('Sleep time did not include a full day');
             const reviewed = alarm.resolveAlarm(proposal.alarm.value, new Date(2026, 11, 18, 0, 0));
-            if (reviewed.target.getTime() !== proposal.alarm.at) return false;
+            if (reviewed.target.getTime() !== proposal.alarm.at) throw Error('Wake date moved across midnight');
             return [
               ['music','Jazz'], ['apple','Jazz'], ['youtube','Jazz'], ['x','Тест'],
               ['maps','Краков'], ['maps','маршрут до Варшавы'], ['translate','Добро & мир'],
@@ -45,8 +45,20 @@ final class BundleTests: XCTestCase {
               ['call','+12025550123'], ['sms','+12025550123'], ['email','person@example.org'],
               ['web','https://example.org/form']
             ].map(([kind, value]) => core.href({kind, value}));
-            """, arguments: [:], in: nil, in: .page)
-        let links = try XCTUnwrap(result as? [String])
+            """
+        // With the "in:in:" labels Swift selects WebKit's callback overload.
+        // Consume its result explicitly, otherwise the call returns Void.
+        let links: [String] = try await withCheckedThrowingContinuation { continuation in
+            browser.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { outcome in
+                do {
+                    let value = try outcome.get()
+                    let rows = try XCTUnwrap(value as? [String])
+                    continuation.resume(returning: rows)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
         XCTAssertEqual(links.count, 15)
         for link in links {
             XCTAssertNotNil(URL(string: link).flatMap(Handoff.init), link)
