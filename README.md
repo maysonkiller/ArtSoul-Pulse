@@ -1,3 +1,17 @@
+# Pulse 0.6
+
+**iPhone** · [Откройте Pulse в Safari](https://maysonkiller.github.io/ArtSoul-Pulse/?open=install). Нажмите «Поделиться» и «На экран Домой». Файл IPA для этого не нужен.
+
+**Android** · [Connected с экспериментальным входом через ChatGPT](https://raw.githubusercontent.com/maysonkiller/ArtSoul-Pulse/e37859f2a252609289d704b14ee4af9b897b77ff/Pulse-0.6-Connected.apk) или [Offline без разрешения INTERNET](https://raw.githubusercontent.com/maysonkiller/ArtSoul-Pulse/e37859f2a252609289d704b14ee4af9b897b77ff/Pulse-0.6-Offline.apk). Выберите один APK и нажмите «Установить». В обоих вариантах проверено совпадение подписи.
+
+[Инструкция к версии 0.6](https://github.com/maysonkiller/ArtSoul-Pulse/blob/main/docs/iphone-install.md) · [Для разработчиков iOS](https://github.com/maysonkiller/ArtSoul-Pulse/blob/main/docs/testflight.md)
+
+Приложение iOS собрано без подписи. Для обычной установки через TestFlight понадобится приглашение разработчика. В этой версии приглашения пока нет. Сборку для симулятора нельзя установить на телефон.
+
+---
+
+## Архив · Pulse 0.5
+
 **Тестовый выпуск с будильником на конкретную дату.** Голосовая или текстовая команда «Поставь будильник на 5 утра на завтра» сохраняет следующий местный календарный день. На экране видны дата, год и отсчёт времени до подъёма. Приложение поддерживает русский и английский.
 
 ### iPhone
