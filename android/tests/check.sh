@@ -13,7 +13,9 @@ cp www/icon-512.png "$classes/res/drawable-nodpi/pulse.png"
 "$tools/aapt2" link --java "$classes/gen" -I "$sdk" --manifest android/AndroidManifest.xml \
     -o "$classes/resources.apk" "$classes/res.zip"
 java com.sun.tools.javac.Main -encoding UTF-8 -cp "$sdk" -d "$classes" \
-    android/{SpeechInput,DeviceCapabilities,NativeLanguage,VoiceCommand,LauncherApp,KnownLaunch}.java android/tests/{DeviceCapabilities,KnownLaunch}Test.java \
+    android/{SpeechInput,DeviceCapabilities,NativeLanguage,VoiceCommand,LauncherApp,KnownLaunch,ExternalHandoff}.java \
+    android/tests/{DeviceCapabilities,KnownLaunch,ExternalHandoff}Test.java \
     "$classes/gen/app/artsoul/pulse/preview/R.java"
 java -cp "$classes:$sdk" app.artsoul.pulse.preview.DeviceCapabilitiesTest
 java -cp "$classes:$sdk" app.artsoul.pulse.preview.KnownLaunchTest
+java -cp "$classes:$sdk" app.artsoul.pulse.preview.ExternalHandoffTest

@@ -1,8 +1,8 @@
-# ArtSoul Pulse 0.8.0 for iPhone and iPad
+# ArtSoul Pulse 0.9.0 for iPhone and iPad
 
 [Русская инструкция](README.md)
 
-This source package targets iOS and iPadOS 17 or newer. It includes a foreground app, two Siri actions and a local WebKit interface. It does not include a signed IPA.
+This source package targets iOS and iPadOS 17 or newer. It includes a foreground app, three Siri actions and a local WebKit interface. It does not include a signed IPA.
 
 ## Build and test
 
@@ -22,6 +22,8 @@ GitHub Actions builds both the unsigned iPhone archive and Simulator app. [Insta
 ## Personal ChatGPT account
 
 The default signed build includes experimental [ChatGPT sign-in on iPhone](../docs/ios-account.md). Tap **Continue with ChatGPT**, select your saved connection or register one in Safari, then unlock your local journal. Tap **Voice chat with ChatGPT**, select a model and review your question. Choose **Send once** to share only the current text. **Allow for this conversation** shares the current and subsequent questions with up to three prior exchanges for context, for up to 10 minutes or 20 questions in total. Leaving the conversation or backgrounding Pulse clears this permission. Usage can consume your ChatGPT allowance or credits.
+
+You can sign in without agreeing to use your plan. To enable model replies later, grant access on OpenAI’s sign-in screen for the same account. Each profile sees a separate usage notice.
 
 The app keeps registration details in device-only Keychain storage and session credentials in memory. Signing out requests revocation. Forgetting registrations can make an earlier journal inaccessible. Optional quick unlock checks your public IP using ipify when unlocking, on return and about once a minute while active. Other people who can unlock this device on the same network may be able to open a trusted journal. To build without ChatGPT integration and IP checks, add `PULSE_FEATURES=""` to the build command.
 
@@ -68,22 +70,25 @@ In conversation mode, you can separately opt in to listening again after a spoke
 
 ## Siri and Shortcuts
 
-Open the installed app and unlock it. Find ArtSoul Pulse in Shortcuts and try both actions.
+Open the installed app and unlock it. Find ArtSoul Pulse in Shortcuts and try all three actions.
 
 | Say to Siri | What to expect |
 | --- | --- |
 | “Prepare a task in ArtSoul Pulse” or “Send a task to ArtSoul Pulse” | Siri asks for the task. Try “Note buy bread.” After unlocking Pulse, review the text in the input field. No action is approved by dictation. |
 | “Talk to Iskra in ArtSoul Pulse” or “Open Iskra in ArtSoul Pulse” | Pulse opens the conversation screen after unlock. Tap the microphone to start speaking. |
+| “Prepare an alarm in ArtSoul Pulse” | Siri asks for a time. Try “Tomorrow at five in the morning.” Unlock Pulse, check the date and time, and confirm in iOS. |
+
+Open `artsoulpulse://alarm?time=05%3A00&day=tomorrow` on a device with Pulse installed to preview a local alarm. Use HH:mm for the time and `today`, `tomorrow` or `next` for the day. The last option selects the next occurrence. The link `artsoulpulse://talk` only opens the conversation screen. The user starts the microphone. Any app can invoke a URL scheme, so never include secrets. Pulse holds the preview for up to 90 seconds from receipt, within the same calendar day. On iOS 26+, Pulse can query AlarmKit again for upcoming Pulse alarm times on this device. The interface only receives future timestamps.
 
 The registered phrases stay the same if you rename your assistant in Pulse. If Siri misses the phrase, run the action from Shortcuts or put it in a shortcut with your own name. To share text from another app, add **Prepare a task in ArtSoul Pulse** to a shortcut, turn on **Show in Share Sheet**, allow text and set the task description to **Shortcut Input**.
 
-iOS handles Siri activation. Pulse has no background listener. Both actions require local device authentication and open Pulse in the foreground. Before delivery to the interface, one in-memory slot retains the latest suggestion for up to 90 seconds. A request can contain up to 4096 UTF-8 bytes. Closing the process can discard it. An explicit navigation action can only open the conversation screen. Plain text, even if it says “pulse-talk,” stays a proposal.
+iOS handles Siri activation. Pulse has no background listener. All three actions require local device authentication and open Pulse in the foreground. Before delivery to the interface, one in-memory slot retains the latest suggestion for up to 90 seconds. A request can contain up to 4096 UTF-8 bytes. Closing the process can discard it. An explicit navigation action can only open the conversation screen. Plain text, even if it says “pulse-talk,” stays a proposal.
 
 ## What to check on a device
 
 Try “Open Telegram,” “Open Messages,” “Open YouTube,” “Open YouTube Music” or “Open Apple Music.” Pulse opens the app or its website without providing a recipient or message. If iOS cannot open Telegram, Pulse tries its web version. Pulse locks before leaving the app. It cannot read chats or send messages.
 
-- Try both Siri actions after a cold launch, while locked, and with Pulse open. Check that the input stays editable and the companion waits for an explicit microphone action.
+- Try all three Siri actions after a cold launch, while locked, and with Pulse open. Check that the input stays editable and the companion waits for an explicit microphone action.
 - Deny each permission, cancel a turn, interrupt with a call and background the app. Check that returning does not restart the microphone. Try the opposite language inside Pulse and confirm that the next dictation follows it. Dictate a personal command with a different first iOS language, then confirm ordinary dictation still follows the app setting.
 - Select a contact with two numbers. Only the chosen number should reach Pulse. Cancel the call and leave a message or email draft without sending.
 - Check the exact recipient or domain before opening a link. The app allows one phone or mail recipient, ordinary HTTPS addresses and specific search, map, translation, Telegram and X routes. iOS chooses the external app or browser. A link can expose its query to the destination.

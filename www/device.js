@@ -178,7 +178,7 @@ export function mountInstall(root,go){
     t('Подтвердите добавление. Откройте иконку Pulse.','Confirm, then open the Pulse icon.')+'</li></ol>'
  const guide=(name,open,content)=>'<details class="install-guide"'+(open?' open':'')+'><summary>'+name+'</summary>'+content+'</details>'
  const iosNote=t('Так устанавливается веб-версия. Будильник через AlarmKit и системный выбор контакта требуют подписанного приложения. Скачанный IPA через «Файлы» не устанавливается.','This adds the web app. AlarmKit and the iOS contact picker need a signed app. Files cannot install an unsigned IPA.')
- root.innerHTML='<section class="device-panel"><div class="install-title"><img src="./icon-192.png" width="72" height="72" alt=""><div><h1>ArtSoul Pulse</h1><p>'+label()+' · 0.8</p></div></div>'+
+ root.innerHTML='<section class="device-panel"><div class="install-title"><img src="./icon-192.png" width="72" height="72" alt=""><div><h1>ArtSoul Pulse</h1><p>'+label()+' · 0.9</p></div></div>'+
   (onPhone?'<h2>'+t('Pulse уже открыт как приложение','Pulse is running as an app')+'</h2>':
     '<h2>'+t('Добавить на главный экран','Add to Home Screen')+'</h2>')+
   (staticMode?'<p>'+t('Локальные команды и расчёт времени на сон доступны в этой версии. Для голосового ввода может потребоваться сеть.','This edition offers local commands and a sleep countdown. Voice input may require a connection.')+'</p><p class="offline-badge">'+i('check')+t('Основные экраны сохранены для работы без сети','Core screens are ready offline')+'</p>':'')+

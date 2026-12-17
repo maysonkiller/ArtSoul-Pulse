@@ -13,9 +13,9 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
         const post = (action, data = {}) => window.webkit.messageHandlers.pulsePlan.postMessage({action, ...data});
         window.addEventListener('pulse-plan', ({detail}) => {
             if (!detail) return;
-            const {state, registered, signedIn, sessionId, account, profileId, error, limit,
+            const {state, registered, signedIn, planEnabled, sessionId, account, profileId, error, limit,
                    conversationApproved, conversationId} = detail;
-            snapshot = JSON.stringify({state, registered, signedIn, sessionId: signedIn ? sessionId : undefined, account, profileId,
+            snapshot = JSON.stringify({state, registered, signedIn, planEnabled, sessionId: signedIn ? sessionId : undefined, account, profileId,
                                        error, limit, conversationApproved, conversationId});
         }, true);
         Object.defineProperty(window, 'PulseChatPlan', {value: Object.freeze({
@@ -40,7 +40,7 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
         var source = Self.script
         if let login {
             let state: [String: Any] = [
-                "state": "ready", "registered": true, "signedIn": true, "account": login.label,
+                "state": "ready", "registered": true, "signedIn": true, "planEnabled": login.planEnabled, "account": login.label,
                 "sessionId": login.id, "profileId": login.profile, "conversationApproved": false
             ]
             if let data = try? JSONSerialization.data(withJSONObject: state) {
@@ -56,7 +56,9 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
         let client: String
         let label: String
         let profile: String
-        var credential: ChatCredential
+        let binding: ChatAuthorization.Binding
+        var credential: ChatCredential?
+        var planEnabled: Bool { credential?.permitted == true }
         var uncertain = false
     }
 
@@ -120,7 +122,7 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
         let state = busy ? (turn == nil ? "authorizing" : "sending") :
             (problem != nil ? "error" : (login == nil ? "offline" : "ready"))
         var info: [String: Any] = [
-            "registered": registry?.accounts.isEmpty == false, "signedIn": login != nil,
+            "registered": registry?.accounts.isEmpty == false, "signedIn": login != nil, "planEnabled": login?.planEnabled == true,
             "state": state, "conversationApproved": consent != nil, "limit": limit
         ]
         info["account"] = login?.label
@@ -159,12 +161,12 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
             return
         }
         switch action {
-        case "signIn" where login == nil:
+        case "signIn" where login?.planEnabled != true:
             english = body["lang"] as? String == "en"
         case "signOut" where login != nil, "forget" where registry?.accounts.isEmpty == false:
             clearConsent()
         case "send":
-            guard let login, let next = ChatTurn(body, session: login.id) else {
+            guard let login, login.planEnabled, let next = ChatTurn(body, session: login.id) else {
                 if sameLogin { clearConsent(); reject(body) }
                 return
             }
@@ -205,7 +207,7 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
         guard let id = body["id"] as? String, UUID(uuidString: id) != nil,
               let login, id != turn?.id else { return }
         let state = turn != nil ? "sending" : operation != nil ? "authorizing" : "ready"
-        emit?(["id": id, "cancelled": true, "signedIn": true, "registered": true,
+        emit?(["id": id, "cancelled": true, "signedIn": true, "registered": true, "planEnabled": login.planEnabled,
                "account": login.label, "profileId": login.profile, "sessionId": login.id,
                "state": state, "conversationApproved": consent != nil])
     }
@@ -286,8 +288,11 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
         } else { finish() }
     }
 
-    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
-        if dialog === controller { cancel() }
+    nonisolated func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        Task { @MainActor [weak self] in
+            guard let self, self.dialog === controller else { return }
+            self.cancel()
+        }
     }
 
     private func signIn() async throws {
@@ -303,10 +308,18 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
         labels.append(saved.isEmpty ? tr("Продолжить с ChatGPT", "Continue with ChatGPT")
                       : tr("Другой аккаунт", "Another account"))
         if let pending, .now < pending.deadline { labels.append(tr("Повторить последний вход", "Retry last sign-in")) }
-        let index = try await ask("ArtSoul Pulse",
-            tr("Вход в Safari на сайте OpenAI. Номер подключения и проверочная запись сохранятся на iPhone. Разработчики Pulse не получают вашу почту, имя или сообщения.",
-               "Sign in with OpenAI in Safari. A connection number and verification record stay on this iPhone. Pulse developers do not receive your name, email or messages."),
-            options: labels)
+        let index: Int
+        if let login {
+            // A scope upgrade must remain on the same verified registration.
+            guard let existing = saved.firstIndex(where: { $0.client == login.client }),
+                  !login.planEnabled, saved[existing].needsConsent else { throw ChatFailure.identity }
+            index = existing
+        } else {
+            index = try await ask("ArtSoul Pulse",
+                tr("Вход в Safari на сайте OpenAI. Номер подключения и проверочная запись сохранятся на iPhone. Разработчики Pulse не получают вашу почту, имя или сообщения.",
+                   "Sign in with OpenAI in Safari. A connection number and verification record stay on this iPhone. Pulse developers do not receive your name, email or messages."),
+                options: labels)
+        }
         let selected = index < saved.count ? saved[index] : nil
         let client = index > saved.count ? pending?.client : selected?.client
         if index > saved.count, let pending, .now >= pending.deadline { throw ChatFailure.invalid }
@@ -344,19 +357,22 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
                                             permitted: result.credential?.permitted == true)
             try ChatKeychain.save(records)
             registry = records
-            guard let credential = result.credential, credential.permitted else { throw ChatFailure.permission }
-            if !UserDefaults.standard.bool(forKey: "chatPlanWelcome") {
+            let credential = result.credential
+            if credential?.permitted == true && records.accounts[number].welcomed != true {
                 _ = try await ask(tr("Вы используете свой тариф ChatGPT", "You’re using your ChatGPT plan"),
                     tr("Лимиты и кредиты можно проверить в настройках ChatGPT.",
                        "Check usage limits and credits in ChatGPT settings."),
                     options: [tr("Понятно", "Got it")], allowCancel: false)
-                UserDefaults.standard.set(true, forKey: "chatPlanWelcome")
+                try checkActive()
+                records.acknowledgePlan(at: number)
+                try ChatKeychain.save(records)
+                registry = records
             }
             // subject is already a digest bound to this installation, issued client and verified sub.
             let profile = SHA256.hash(data: Data(("pulse-local-profile-v1\n" + result.subject).utf8))
                 .map { String(format: "%02x", $0) }.joined()
             login = Login(client: grant.client, label: "ChatGPT \(number + 1)",
-                          profile: profile, credential: credential)
+                          profile: profile, binding: grant.attempt.binding(subject: result.subject), credential: credential)
         } catch {
             if let credential = result.credential {
                 let revoked = await Task { [network] in
@@ -381,8 +397,8 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
         login = nil
         publish()
         var revoked = true
-        if let prior {
-            let confirmed = await network.revoke(client: prior.client, credential: prior.credential)
+        if let prior, let credential = prior.credential {
+            let confirmed = await network.revoke(client: prior.client, credential: credential)
             revoked = confirmed && !prior.uncertain
         }
         if forget, var records = registry {
@@ -396,38 +412,39 @@ final class ChatBridge: NSObject, SFSafariViewControllerDelegate {
     private func credential(_ request: ChatTurn) async throws -> ChatCredential {
         try checkActive()
         guard var current = login, current.id == request.session else { throw CancellationError() }
-        if current.credential.expires <= .now + .seconds(60) {
+        guard let original = current.credential, original.permitted else { throw ChatFailure.permission }
+        if original.expires <= .now + .seconds(60) {
             // Serialize rotation with subsequent turns and sign-out. Do not lose the
             // replacement credential when a cancellation races an in-flight refresh.
             login?.uncertain = true
+            let refreshed: ChatCredential
             do {
-                current.credential = try await Task { [network, current] in
-                    try await network.refresh(client: current.client, credential: current.credential)
+                refreshed = try await Task { [network, current] in
+                    try await network.refresh(client: current.client, credential: original, binding: current.binding)
                 }.value
             } catch ChatFailure.expired {
                 login = nil
                 throw ChatFailure.expired
+            } catch ChatFailure.revocation {
+                login = nil
+                throw ChatFailure.revocation
             }
+            current.credential = refreshed
             current.uncertain = false
             login = current
-            if !current.credential.permitted {
-                login = nil
-                let revoked = await Task { [network, current] in
-                    await network.revoke(client: current.client, credential: current.credential)
-                }.value
+            if !refreshed.permitted {
                 if var records = registry,
                    let saved = records.accounts.first(where: { $0.client == current.client }) {
                     _ = try records.record(client: current.client, subject: saved.subject, permitted: false)
                     try ChatKeychain.save(records)
                     registry = records
                 }
-                if !revoked { throw ChatFailure.revocation }
                 throw ChatFailure.permission
             }
         }
         try checkActive()
-        guard current.credential.permitted else { throw ChatFailure.permission }
-        return current.credential
+        guard let credential = current.credential, credential.permitted else { throw ChatFailure.permission }
+        return credential
     }
 
     private func send(_ request: ChatTurn) async throws -> String {

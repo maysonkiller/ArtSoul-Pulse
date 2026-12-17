@@ -137,6 +137,7 @@ public final class ChatPlanTest {
         static Runnable beforeWrite;
         static ByteArrayOutputStream lastBody;
         static String signInSubject = "person", refreshIdentity, refreshScope = SCOPES;
+        static boolean identityOnly;
         static int status = 200;
         Mock(URL url) { super(url); connections++; }
         @Override public void disconnect() {}
@@ -176,6 +177,8 @@ public final class ChatPlanTest {
                         check(challenge.equals(digest(params.get("code_verifier"))));
                     } else check("first".equals(params.get("refresh_token")));
                     String identity = renewal ? refreshIdentity : jwt("RS256", claims(nonce).put("sub", signInSubject));
+                    if (!renewal && identityOnly) return new JSONObject().put("id_token", identity)
+                        .put("scope", "openid profile email").toString();
                     return new JSONObject().put("id_token", identity)
                         .put("access_token", "synthetic").put("refresh_token", renewal ? "next" : "first")
                         .put("token_type","Bearer").put("scope", renewal ? refreshScope : SCOPES)
@@ -317,6 +320,17 @@ public final class ChatPlanTest {
     }
 
     public static void main(String[] args) throws Exception {
+        for (String id : Arrays.asList("app.artsoul.pulse.connected", "app.artsoul.pulse.online")) {
+            String page = ChatPlanClient.callbackPage(id, true, true);
+            check(page.contains("intent://signin#Intent;scheme=artsoulpulse;package=" + id + ";end"));
+            check(!page.contains("<script") && !page.contains("http") && !page.contains("code="));
+            check(!page.contains("state=") && !page.contains("client_id") && !page.contains("token"));
+            check(ChatPlanClient.callbackPage(id, false, false).contains("Вход не завершён"));
+        }
+        for (String other : Arrays.asList(null, "app.artsoul.pulse.offline", "x;end", "app.artsoul.pulse.online\"")) {
+            check(!ChatPlanClient.callbackPage(other, false, true).contains("href="));
+        }
+        System.out.println("PASS static browser return to a package-bound Connected app");
         sleepAndErrors();
         signatures();
         callbacks();
@@ -412,6 +426,25 @@ public final class ChatPlanTest {
             check(Mock.revocations == 1);
             blocked(client, renewed);
             isolation(client, browser, first);
+            Mock.identityOnly = true;
+            Session local = client.authorize(HOST, null, null, false, null, true, browser);
+            check(local.subject.equals(first.subject) && local.client.equals(CLIENT));
+            check(local.access == null && local.refresh == null && !local.usable());
+            blocked(client, local);
+            Mock.signInSubject = "another";
+            reject(() -> client.authorize(HOST, CLIENT, local.subject, true, null, true, browser));
+            Mock.signInSubject = "person";
+            Mock.identityOnly = false;
+            Session upgraded = client.authorize(HOST, CLIENT, local.subject, true, null, true, browser);
+            Map<String,String> request = launches.get(launches.size() - 1);
+            check("consent".equals(request.get("prompt")) && CLIENT.equals(request.get("client_id")));
+            check(!request.containsKey("agent_name_hint") && SCOPES.equals(request.get("scope")));
+            check(upgraded.usable() && !upgraded.sessionId.equals(local.sessionId));
+            check(upgraded.profileId("salt").equals(local.profileId("salt")));
+            int before = Mock.connections;
+            client.revoke(local);
+            check(Mock.connections == before && Mock.sends == 1);
+            System.out.println("PASS verified identity-only sign-in and explicit same-profile consent upgrade");
         }
         System.out.println("PASS local loopback + mocked HTTPS exchange, model catalog, rotation, single response, revocation");
     }

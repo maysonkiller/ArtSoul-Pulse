@@ -22,12 +22,12 @@ const disconnected=()=>new Error(t('Проверьте подключение Ch
 export function createPlanModel(host=window){
   const bridge=host.PulseChatPlan
   const signed=planStatus(bridge),sessionId=signed?.sessionId
-  if(!sessionId)throw disconnected()
+  if(!sessionId||signed.planEnabled===false)throw disconnected()
   let conversationId=crypto.randomUUID(), closed=false, cancelTurn, started=false
   const current=()=>{
     if(closed||host.PulseChatPlan!==bridge)return false
     const info=planStatus(bridge)
-    return info?.sessionId===sessionId && info.profileId===signed.profileId
+    return info?.sessionId===sessionId && info.profileId===signed.profileId && info.planEnabled!==false
   }
   function endConversation(){
     if(!started)return

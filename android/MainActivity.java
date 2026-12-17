@@ -58,6 +58,8 @@ public final class MainActivity extends Activity {
     private static final int AUTH = BiometricManager.Authenticators.BIOMETRIC_STRONG
             | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
     private final AtomicReference<String> shared = new AtomicReference<>("");
+    private final ExternalHandoff handoff = new ExternalHandoff();
+    private final Runnable expireHandoff = handoff::clear;
     private WebView web;
     private CancellationSignal challenge;
     private volatile boolean foreground;
@@ -133,13 +135,35 @@ public final class MainActivity extends Activity {
             else finishDictation(text, error);
         });
         web.addJavascriptInterface(new PhoneBridge(), "PulseAndroid");
-        connections = new OptionalConnections(this, web, this::active);
+        web.addJavascriptInterface(new HandoffBridge(), "PulseHandoff");
+        connections = new OptionalConnections(this, web, this::active, this::clearIncoming);
         root.addView(web);
         setContentView(root);
-        if (saved == null && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
-            acceptShare(getIntent());
-        }
+        if (saved == null) acceptIncoming(getIntent());
         setIntent(new Intent());
+    }
+
+    private void clearIncoming() {
+        shared.set("");
+        web.removeCallbacks(expireHandoff);
+        handoff.clear();
+    }
+
+    private void acceptIncoming(Intent request) {
+        if (request == null || (request.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (Intent.ACTION_VIEW.equals(request.getAction())) {
+            clearIncoming();
+            if (request.getType() != null || current != null || review != null) return;
+            // The Connected browser return only brings Pulse to the foreground.
+            // It is not a command, callback, or proof of a successful sign-in.
+            if (handoff.offer(request.getDataString(), SystemClock.elapsedRealtime(), ZonedDateTime.now())) {
+                web.postDelayed(expireHandoff, ExternalHandoff.TTL_MS);
+                signalHandoff();
+            }
+        } else if (Intent.ACTION_SEND.equals(request.getAction())) {
+            clearIncoming();
+            acceptShare(request);
+        }
     }
 
     private void acceptShare(Intent request) {
@@ -159,7 +183,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent request) {
         super.onNewIntent(request);
-        acceptShare(request);
+        acceptIncoming(request);
+        setIntent(new Intent());
     }
 
     @Override protected void onResume() {
@@ -220,6 +245,12 @@ public final class MainActivity extends Activity {
             event("pulse-background", MediaListeningService.state());
         }
         connections.resume();
+        signalHandoff();
+    }
+
+    private void signalHandoff() {
+        if (ready && mayAct() && handoff.available(SystemClock.elapsedRealtime()))
+            web.evaluateJavascript("window.dispatchEvent(new Event('pulse-handoff'))", null);
     }
 
     private void signalShare() {
@@ -243,6 +274,7 @@ public final class MainActivity extends Activity {
         if (review != null) review.dismiss();
         if (unlocked) {
             unlocked = false;
+            handoff.clear();
             if (current == null) lockPage();
         }
         super.onPause();
@@ -250,16 +282,23 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (challenge != null) challenge.cancel();
-        shared.set("");
+        clearIncoming();
         clearPending(false);
         microphone.stop();
         speech.close();
         connections.close();
         CaptureProvider.purge(this);
         web.removeJavascriptInterface("PulseAndroid");
+        web.removeJavascriptInterface("PulseHandoff");
         ((FrameLayout) web.getParent()).removeView(web);
         web.destroy();
         super.onDestroy();
+    }
+
+    public final class HandoffBridge {
+        @JavascriptInterface public String take() {
+            return mayAct() ? handoff.take(SystemClock.elapsedRealtime(), ZonedDateTime.now()) : "";
+        }
     }
 
     public final class PhoneBridge {

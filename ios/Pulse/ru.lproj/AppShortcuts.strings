@@ -2,3 +2,4 @@
 "Send a task to ${applicationName}" = "Передай задачу в ${applicationName}";
 "Talk to Iskra in ${applicationName}" = "Поговорить с Искрой в ${applicationName}";
 "Open Iskra in ${applicationName}" = "Открой Искру в ${applicationName}";
+"Prepare an alarm in ${applicationName}" = "Подготовь будильник в ${applicationName}";

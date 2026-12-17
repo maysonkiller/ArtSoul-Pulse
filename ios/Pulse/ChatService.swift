@@ -69,10 +69,11 @@ final class ChatService {
             "code_verifier": attempt.verifier, "redirect_uri": attempt.redirectURI, "resource": resource
         ]))
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        // An identity-only result can lack both bearer credentials. Verify the
-        // identity for a later explicit consent attempt, without enabling inference.
-        let identityOnly = json?["access_token"] == nil && json?["refresh_token"] == nil
-        let credential = identityOnly ? nil : try ChatCredential(data)
+        // A valid identity can exist without a grant to spend a plan. Never
+        // treat an access token alone or an omitted scope as permission.
+        let scopes = Set((json?["scope"] as? String ?? "").split(separator: " ").map(String.init))
+        let allowed = scopes.isSuperset(of: ["chatgpt.tokens.use.direct", "resource.invoke"])
+        let credential = allowed ? try ChatCredential(data) : nil
         do {
             guard let identity = json?["id_token"] as? String else { throw ChatFailure.identity }
             let keys = try await request(jwks)
@@ -84,7 +85,7 @@ final class ChatService {
         }
     }
 
-    func refresh(client: String, credential: ChatCredential) async throws -> ChatCredential {
+    func refresh(client: String, credential: ChatCredential, binding: ChatAuthorization.Binding) async throws -> ChatCredential {
         let data: Data
         do {
             data = try await request(token, post: ChatPayload.form([
@@ -97,7 +98,19 @@ final class ChatService {
                 "refresh_token_invalidated", "refresh_token_reused"].contains(code) { throw ChatFailure.expired }
             throw ChatFailure.http(status, code)
         }
-        return try ChatCredential(data, previous: credential.scopes)
+        let next = try ChatCredential(data, previous: credential.scopes)
+        do {
+            let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if let value = json?["id_token"] {
+                guard let identity = value as? String else { throw ChatFailure.identity }
+                let keys = try await request(jwks)
+                try binding.check(idToken: identity, client: client, jwks: keys)
+            }
+            return next
+        } catch {
+            guard await revoke(client: client, credential: next) else { throw ChatFailure.revocation }
+            throw ChatFailure.expired
+        }
     }
 
     func revoke(client: String, credential: ChatCredential) async -> Bool {

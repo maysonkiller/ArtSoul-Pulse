@@ -47,6 +47,7 @@ sed -e "s/package=\"app\.artsoul\.pulse\.preview\"/package=\"$id\"/" \
     "$here/AndroidManifest.xml" > "$manifest"
 if [[ "$variant" == connected ]]; then
     sed -i -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.INTERNET" />' \
+        -e '/android:host="talk"/a\                <data android:scheme="artsoulpulse" android:host="signin" />' \
         -e '/<provider/i\        <activity android:name="app.artsoul.pulse.preview.VoiceReaderActivity" android:process=":reader" android:exported="false" android:excludeFromRecents="true" />' \
         "$manifest"
 fi

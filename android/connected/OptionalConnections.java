@@ -10,9 +10,9 @@ final class OptionalConnections {
     private final WebView web;
     private final ChatPlanBridge plan;
 
-    OptionalConnections(Activity host, WebView web, BooleanSupplier active) {
+    OptionalConnections(Activity host, WebView web, BooleanSupplier active, Runnable clearIncoming) {
         this.web = web;
-        plan = new ChatPlanBridge(host, web, active);
+        plan = new ChatPlanBridge(host, web, active, clearIncoming);
         web.addJavascriptInterface(plan, "PulseChatPlan");
         web.addJavascriptInterface(new Reader(host, active), "PulseReader");
     }

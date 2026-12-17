@@ -42,3 +42,10 @@
 "Remove alarm" = "Удалить будильник";
 "Pulse alarm removed." = "Будильник Pulse удалён.";
 "Could not verify removal. Check Pulse alarms again." = "Не удалось подтвердить удаление. Проверьте список будильников Pulse снова.";
+"Prepare an alarm in ArtSoul Pulse" = "Подготовить будильник в ArtSoul Pulse";
+"Review the time and confirm the alarm in Pulse." = "Проверьте время и подтвердите будильник в Pulse.";
+"Wake-up time" = "Время подъёма";
+"When would you like to wake up today or tomorrow?" = "Когда вас разбудить сегодня или завтра?";
+"Choose a future time today or tomorrow and try again." = "Выберите время, которое ещё не наступило, сегодня или завтра.";
+"Review your alarm in Pulse. It has not been set yet." = "Проверьте время в Pulse. Будильник ещё не установлен.";
+"Prepare an Alarm" = "Подготовить будильник";

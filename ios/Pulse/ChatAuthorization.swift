@@ -105,7 +105,28 @@ struct ChatAuthorization {
 
     /// Verify the signed assertion before using its subject. Persist only a host/client-bound digest.
     func subject(idToken: String, client: String, jwks: Data, now: Date = Date()) throws -> String {
-        guard Self.issued(client), savedClient == nil || savedClient == client,
+        guard savedClient == nil || savedClient == client else { throw ChatFailure.identity }
+        return try Self.subject(idToken: idToken, client: client, jwks: jwks, host: host, nonce: nonce, refresh: false, now: now)
+    }
+
+    /// Keep a binding to the original nonce in memory without retaining PKCE material.
+    struct Binding {
+        fileprivate let host: String
+        fileprivate let nonce: String
+        fileprivate let digest: String
+
+        func check(idToken: String, client: String, jwks: Data, now: Date = Date()) throws {
+            let value = try ChatAuthorization.subject(idToken: idToken, client: client, jwks: jwks,
+                                                     host: host, nonce: nonce, refresh: true, now: now)
+            guard value == digest else { throw ChatFailure.identity }
+        }
+    }
+
+    func binding(subject: String) -> Binding { Binding(host: host, nonce: nonce, digest: subject) }
+
+    private static func subject(idToken: String, client: String, jwks: Data, host: String,
+                                nonce: String, refresh: Bool, now: Date) throws -> String {
+        guard Self.issued(client),
               idToken.utf8.count <= 65536, jwks.count <= 1_048_576 else { throw ChatFailure.identity }
         let parts = idToken.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3,
@@ -117,7 +138,7 @@ struct ChatAuthorization {
         let signature = try Data(base64URL: parts[2])
         guard SecKeyVerifySignature(key, .rsaSignatureMessagePKCS1v15SHA256, signed as CFData, signature as CFData, nil),
               let claims = try? JSONDecoder().decode(Claims.self, from: Data(base64URL: parts[1])),
-              claims.iss == Self.issuer, claims.nonce == nonce,
+              claims.iss == Self.issuer, claims.nonce == nonce || (refresh && claims.nonce == nil),
               claims.aud.values.contains(client), claims.aud.values.count == 1 || claims.azp != nil,
               claims.azp == nil || claims.azp == client, claims.exp > now.timeIntervalSince1970,
               claims.iat <= now.timeIntervalSince1970 + 60, claims.iat < claims.exp,
@@ -128,7 +149,8 @@ struct ChatAuthorization {
     }
 
     private struct Claims: Decodable {
-        let iss, nonce, sub: String
+        let iss, sub: String
+        let nonce: String?
         let exp, iat: Double
         let nbf: Double?
         let aud: Audience

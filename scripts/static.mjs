@@ -13,11 +13,11 @@ const sizes = [152, 167, 180]
 const appleIcon = size => `apple-touch-icon-${size}.png`
 
 // A local model, backup or config next to the app must never silently become public.
-const publicFiles = [
+export const publicFiles = [
   'alarm.css', 'alarm.js', 'app.js', 'app.webmanifest', 'companion.css', 'companion.js',
   'controls.js', 'core.js', 'device.css', 'device.js', 'icon-192.png', 'icon-512.png', 'index.html',
   'locale.js', 'mark.svg', 'media.css', 'media.js', 'phrases.js', 'plan.js',
-  'style.css','local-listen.js','mic-test.js','workspace.js','launcher.js', 'ui.js', 'vault.js','network.js','netwatch.js', 'voice.js'
+  'style.css','local-listen.js','mic-test.js','workspace.js','launcher.js', 'ui.js', 'vault.js','network.js','netwatch.js','handoff.js', 'voice.js'
 ]
 async function source(base, name) {
   const file = new URL(name, base)
@@ -26,12 +26,15 @@ async function source(base, name) {
 }
 
 function staticHtml(template, speech) {
+  const signIn=process.env.PULSE_PUBLIC_LOGIN||''
+  if(signIn&&!/^https:\/\/[a-z\d.-]+\.chatgpt\.site\/$/.test(signIn))throw Error('Expected the managed login origin')
   const policy = [
     "default-src 'self'", "script-src 'self'", "style-src 'self'", "worker-src 'self'",
     "manifest-src 'self'", speech?"connect-src https://api64.ipify.org":"connect-src 'none'", "img-src 'self' blob: data:", "media-src 'self' blob: data:",
     "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-src 'none'"
   ].join('; ')
   const head = [
+    ...(signIn?['<meta name="pulse-login" content="'+signIn+'">']:[]),
     ...(speech?['<meta name="pulse-asr" content="vosk">']:[]),
     `<meta http-equiv="Content-Security-Policy" content="${policy}">`,
     '<meta name="pulse-static" content="yes">',

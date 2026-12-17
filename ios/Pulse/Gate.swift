@@ -12,6 +12,7 @@ final class Gate: UIViewController {
     private var web: WKWebView?
     private var ready = false
     private let alarmStore = pulseAlarmStore()
+    private var alarmChecks = Set<String>()
     private var alarmReview: PulseAlarmRequest?
     private var afterAlarmPrompt: (() -> Void)?
 #if PULSE_CONNECTED
@@ -40,7 +41,7 @@ final class Gate: UIViewController {
 #endif
     private var handlers: [String] {
         let local = ["pickPhone", "pulseListen", "pulseStopListening", "pulseLaunch"] + CapabilityRequest.allCases.map(\.rawValue) +
-            (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms"])
+            (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms", "pulseAlarmStatus"])
 #if PULSE_CONNECTED
         return local + ["pulsePlan"]
 #else
@@ -148,6 +149,7 @@ final class Gate: UIViewController {
         afterAlarmPrompt = nil
         resumeAlarm?()
         pendingVoiceReset?()
+        answerAlarmChecks()
         deliverSuggestion()
     }
 
@@ -159,6 +161,7 @@ final class Gate: UIViewController {
         context?.invalidate()
         context = nil
         ready = false
+        alarmChecks.removeAll()
         alarmReview = nil
         afterAlarmPrompt = nil
         cancelVoice()
@@ -192,6 +195,9 @@ final class Gate: UIViewController {
         controller.addUserScript(WKUserScript(
             source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
+        controller.addUserScript(WKUserScript(
+            source: LaunchDraft.script, injectionTime: .atDocumentStart, forMainFrameOnly: true
+        ))
 #if PULSE_CONNECTED
         controller.addUserScript(chat.pageScript)
 #endif
@@ -221,8 +227,12 @@ final class Gate: UIViewController {
     }
 
     func deliverSuggestion() {
-        guard alarmReview == nil, active, ready, let web, web.url == Assets.entry, let item = Inbox.shared.take() else { return }
+        guard alarmReview == nil, active, ready, let web, web.url == Assets.entry,
+              let received = Inbox.shared.received, let item = Inbox.shared.take() else { return }
         switch item {
+        case .launch(let draft):
+            guard let detail = draft.detail(received: received) else { return }
+            send("pulse-preview", value: detail)
         case .review(let text):
             send("gala-input", value: text)
         case .companion:
@@ -319,6 +329,7 @@ extension Gate: WKNavigationDelegate {
             }
             self.checkNetwork()
 #endif
+            self.answerAlarmChecks()
             self.deliverSuggestion()
         }
     }
@@ -357,6 +368,7 @@ extension Gate: WKNavigationDelegate {
             if ready { installScripts(browser.configuration.userContentController) }
 #endif
             cancelVoice()
+            alarmChecks.removeAll()
             ready = false
             browser.isHidden = true
             decisionHandler(.allow)
@@ -394,6 +406,12 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let browser = web,
               message.webView === browser, browser.url == Assets.entry else { return }
+        if message.name == "pulseAlarmStatus" {
+            guard let check = PulseAlarmCheck(body: message.body), alarmChecks.count < 8 else { return }
+            alarmChecks.insert(check.id)
+            answerAlarmChecks()
+            return
+        }
 #if PULSE_CONNECTED
         if message.name == "pulsePlan" {
             guard let body = message.body as? [String: Any],
@@ -600,6 +618,17 @@ extension Gate: WKDownloadDelegate, UIDocumentPickerDelegate {
 }
 
 private extension Gate {
+    func answerAlarmChecks() {
+        guard ready, active, web?.url == Assets.entry, let alarmStore, !alarmChecks.isEmpty else { return }
+        let checks = alarmChecks
+        alarmChecks.removeAll()
+        // Reading existing alarms must never ask for permission or change a schedule.
+        let records = try? alarmStore.pending()
+        for id in checks {
+            send("pulse-alarm-status", value: PulseAlarmCheck.detail(id: id, records: records))
+        }
+    }
+
     /// An AlarmKit permission sheet can make the scene inactive. Wait for
     /// sceneDidBecomeActive before saving or delivering the result. Entering the
     /// background destroys the session and drops any pending approval.

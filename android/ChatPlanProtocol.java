@@ -224,11 +224,21 @@ final class ChatPlanProtocol {
             this.host = host;
             this.nonce = nonce;
             sessionId = previous == null ? UUID.randomUUID().toString() : previous.sessionId;
+            scope = response.has("scope") ? string(response, "scope")
+                : previous == null ? "" : previous.scope;
+            // An ID token is already verified for this client, nonce, issuer,
+            // subject and host before authorize() constructs this session. A
+            // declined plan permission is still a valid local sign-in.
+            if (!permitted(scope)) {
+                access = null;
+                refresh = response.has("refresh_token") ? string(response, "refresh_token") : null;
+                expires = 0;
+                return;
+            }
             require("Bearer".equalsIgnoreCase(string(response, "token_type")));
             access = string(response, "access_token");
             require(access.matches("[A-Za-z0-9._~+/=-]+"));
             refresh = string(response, "refresh_token");
-            scope = response.has("scope") || previous == null ? string(response, "scope") : previous.scope;
             long seconds = integer(response, "expires_in");
             require(seconds > 0 && seconds <= 86400);
             expires = elapsed.getAsLong() + seconds * 1000L;

@@ -29,7 +29,12 @@ final class ChatPlanClient implements AutoCloseable {
     private static final String MODELS = RESOURCE + "/models";
     private static final String RESPONSES = RESOURCE + "/responses";
     private final LongSupplier elapsed;
-    ChatPlanClient(LongSupplier elapsed) { this.elapsed = elapsed; }
+    private final String appPackage;
+    ChatPlanClient(LongSupplier elapsed) { this(elapsed, null); }
+    ChatPlanClient(LongSupplier elapsed, String appPackage) {
+        this.elapsed = elapsed;
+        this.appPackage = appPackage;
+    }
 
     private volatile ServerSocket listener;
     private volatile HttpsURLConnection connection;
@@ -114,7 +119,7 @@ final class ChatPlanClient implements AutoCloseable {
         throw new IOException();
     }
 
-    static Grant listen(ServerSocket socket, Attempt attempt, boolean english) throws Exception {
+    private Grant listen(ServerSocket socket, Attempt attempt, boolean english) throws Exception {
         socket.setSoTimeout(1000);
         while (!attempt.expired() && !socket.isClosed() && !attempt.consumed()) {
             try (Socket local = socket.accept()) {
@@ -150,14 +155,33 @@ final class ChatPlanClient implements AutoCloseable {
         throw new IOException();
     }
 
-    private static void reply(Socket socket, boolean english, boolean received) {
+    // The tap returns to this exact app package. Neither the target nor
+    // the page includes any part of the callback request or account data.
+    static String callbackPage(String appPackage, boolean english, boolean received) {
         String message = received
             ? (english ? "Return to Pulse to check sign-in." : "Вернитесь в Pulse, чтобы проверить вход.")
             : (english ? "Sign-in not completed. Return to Pulse." : "Вход не завершён. Вернитесь в Pulse.");
-        byte[] content = message.getBytes(StandardCharsets.UTF_8);
+        String link = "";
+        if ("app.artsoul.pulse.online".equals(appPackage) || "app.artsoul.pulse.connected".equals(appPackage)) {
+            link = "<p><a rel=\"noreferrer\" href=\"intent://signin#Intent;scheme=artsoulpulse;package="
+                + appPackage + ";end\">" + (english ? "Return to Pulse" : "Вернуться в Pulse") + "</a></p>";
+            link += english ? "<p>If the button does not work, reopen Pulse from your Home screen.</p>"
+                : "<p>Если кнопка не работает, откройте Pulse с главного экрана.</p>";
+        }
+        return "<!doctype html><html lang=\"" + (english ? "en" : "ru") + "\"><head><meta charset=\"utf-8\">"
+            + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>ArtSoul Pulse</title>"
+            + "<style>body{font:18px/1.5 system-ui;background:#0c1422;color:#edf4ff;padding:24px;"
+            + "margin:auto;max-width:28em}a{display:inline-block;background:#79eddb;color:#0c1422;"
+            + "font-weight:600;text-decoration:none;padding:12px 24px;border-radius:20px}</style></head>"
+            + "<body><h1>ArtSoul Pulse</h1><p>" + message + "</p>" + link + "</body></html>";
+    }
+
+    private void reply(Socket socket, boolean english, boolean received) {
+        byte[] content = callbackPage(appPackage, english, received).getBytes(StandardCharsets.UTF_8);
         String headers = "HTTP/1.1 " + (received ? "200 OK" : "400 Bad Request") +
-            "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer" +
-            "\r\nContent-Security-Policy: default-src 'none'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff" +
+            "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer" +
+            "\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none';" +
+            "base-uri 'none'; form-action 'none'\r\nX-Content-Type-Options: nosniff" +
             "\r\nConnection: close\r\nContent-Length: " + content.length + "\r\n\r\n";
         try {
             OutputStream out = socket.getOutputStream();
@@ -193,6 +217,7 @@ final class ChatPlanClient implements AutoCloseable {
     void revoke(Session session) throws Exception {
         session = session.latest();
         session.markRevoked();
+        if (session.refresh == null) return;
         for (int attempt = 0; ; attempt++) {
             try {
                 JSONObject metadata = json(DISCOVERY, null, null);

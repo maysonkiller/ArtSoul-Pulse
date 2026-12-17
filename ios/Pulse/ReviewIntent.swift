@@ -5,6 +5,7 @@ import Foundation
 enum Suggestion: Equatable {
     case review(String)
     case companion
+    case launch(LaunchDraft)
 
     static func command(_ raw: String) -> Self? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,14 +22,16 @@ final class Inbox {
     static let shared = Inbox()
     weak var host: Gate?
     private var draft: (value: Suggestion, expires: ContinuousClock.Instant)?
+    private(set) var received: Date?
     private var expiry: Task<Void, Never>?
 
     func offer(_ value: Suggestion) {
         expiry?.cancel()
+        received = Date()
         draft = (value, .now + .seconds(90))
         expiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(90)) } catch { return }
-            if !Task.isCancelled { self?.draft = nil }
+            if !Task.isCancelled { self?.draft = nil; self?.received = nil }
         }
         host?.deliverSuggestion()
     }
@@ -36,7 +39,7 @@ final class Inbox {
     func take(at now: ContinuousClock.Instant = .now) -> Suggestion? {
         expiry?.cancel()
         expiry = nil
-        defer { draft = nil }
+        defer { draft = nil; received = nil }
         guard let draft, draft.expires > now else { return nil }
         return draft.value
     }
@@ -82,6 +85,29 @@ struct OpenCompanionIntent: AppIntent {
     }
 }
 
+struct PreviewAlarmIntent: AppIntent {
+    static let title: LocalizedStringResource = "Prepare an alarm in ArtSoul Pulse"
+    static let description = IntentDescription("Review the time and confirm the alarm in Pulse.")
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
+    static var openAppWhenRun: Bool { true }
+    #if compiler(>=6.2)
+    @available(iOS 26, *)
+    static var supportedModes: IntentModes { .foreground }
+    #endif
+
+    @Parameter(title: "Wake-up time", requestValueDialog: "When would you like to wake up today or tomorrow?")
+    var wake: Date
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard let draft = LaunchDraft(wake: wake) else {
+            return .result(dialog: "Choose a future time today or tomorrow and try again.")
+        }
+        Inbox.shared.offer(.launch(draft))
+        return .result(dialog: "Review your alarm in Pulse. It has not been set yet.")
+    }
+}
+
 struct PulseShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -101,6 +127,12 @@ struct PulseShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Open Iskra",
             systemImageName: "bubble.left.and.bubble.right"
+        )
+        AppShortcut(
+            intent: PreviewAlarmIntent(),
+            phrases: ["Prepare an alarm in \(.applicationName)"],
+            shortTitle: "Prepare an Alarm",
+            systemImageName: "alarm"
         )
     }
 }

@@ -138,6 +138,10 @@ final class ChatAuthorizationTests: XCTestCase {
         let token = try signed([:])
         let expected = encode(Data(SHA256.hash(data: Data((host + "\n" + client + "\nsynthetic").utf8))))
         XCTAssertEqual(try validate(token), expected)
+        let binding = attempt.binding(subject: expected)
+        XCTAssertNoThrow(try binding.check(idToken: token, client: client, jwks: keys, now: now))
+        XCTAssertThrowsError(try binding.check(idToken: signed(["sub":"another"]), client: client, jwks: keys, now: now))
+        XCTAssertThrowsError(try binding.check(idToken: signed(["nonce":"wrong"]), client: client, jwks: keys, now: now))
         XCTAssertEqual(try validate(signed(["aud": [client, "other"], "azp": client])), expected)
         let invalid: [[String: Any]] = [
             ["iss": "https://example.invalid"], ["aud": "other"], ["aud": [client, "other"]],

@@ -47,7 +47,7 @@ test('A dated link is a preview and never rolls an expired date forward',()=>{
  assert.equal(value,'2026-12-18 05:00')
  assert.equal(+resolveAlarm(value,local(18,0)).target,at)
  assert.throws(()=>resolveAlarm(value,local(18,5)))
- assert.equal(anchorAlarm('+15',+local(17,23)),'+15')
+ assert.equal(anchorAlarm('+15',+local(17,23)),'2026-12-17 23:15')
 })
 test('actual tomorrow even at 04:55, one native request, success only for matching ID and time',ctx=>{
  const {calls,get,fire,mount,spoken}=view(ctx,local(17,4,55))

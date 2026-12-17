@@ -11,6 +11,8 @@ struct ChatRegistry: Codable {
         let client: String
         let subject: String
         var needsConsent: Bool
+        // Optional for compatibility with registrations created before 0.9.
+        var welcomed: Bool?
     }
 
     let host: String
@@ -30,6 +32,10 @@ struct ChatRegistry: Codable {
     }
 
     mutating func forget() { accounts.removeAll() }
+
+    mutating func acknowledgePlan(at index: Int) {
+        accounts[index].welcomed = true
+    }
 }
 
 struct ChatCredential {

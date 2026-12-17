@@ -42,3 +42,10 @@
 "Remove alarm" = "Remove alarm";
 "Pulse alarm removed." = "Pulse alarm removed.";
 "Could not verify removal. Check Pulse alarms again." = "Could not verify removal. Check Pulse alarms again.";
+"Prepare an alarm in ArtSoul Pulse" = "Prepare an alarm in ArtSoul Pulse";
+"Review the time and confirm the alarm in Pulse." = "Review the time and confirm the alarm in Pulse.";
+"Wake-up time" = "Wake-up time";
+"When would you like to wake up today or tomorrow?" = "When would you like to wake up today or tomorrow?";
+"Choose a future time today or tomorrow and try again." = "Choose a future time today or tomorrow and try again.";
+"Review your alarm in Pulse. It has not been set yet." = "Review your alarm in Pulse. It has not been set yet.";
+"Prepare an Alarm" = "Prepare an Alarm";

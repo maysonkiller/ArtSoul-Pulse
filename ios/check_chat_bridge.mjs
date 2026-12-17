@@ -88,3 +88,43 @@ test('network checks send only the request ID and leave no address in status',as
   send({id:posts.at(-1).id,ip:''})
   await assert.rejects(denied)
 })
+
+test('identity-only sessions are distinct from a grant to spend a plan',()=>{
+  const {bridge,send,posts}=page()
+  const state={signedIn:true,sessionId:crypto.randomUUID(),profileId:'a'.repeat(64),state:'ready'}
+  send({...state,planEnabled:false})
+  assert.equal(planStatus(bridge).signedIn,true)
+  assert.equal(planStatus(bridge).planEnabled,false)
+  assert.deepEqual(posts,[])
+  send({...state,sessionId:crypto.randomUUID(),planEnabled:true})
+  assert.equal(planStatus(bridge).planEnabled,true)
+  assert.deepEqual(posts,[])
+})
+
+test('handoff waits for consumption, expires, clears on lock and never requests execution',()=>{
+  const swift=readFileSync(new URL('./Pulse/LaunchDraft.swift',import.meta.url),'utf8')
+  const source=swift.match(/static let script = """\n([\s\S]*?)\n    """/)?.[1]
+  assert.ok(source)
+  let now=Date.now(),signals=0
+  class Clock extends Date {static now(){return now}}
+  const window=new EventTarget()
+  window.addEventListener('pulse-handoff',()=>signals++)
+  runInNewContext(source,{window,Event,Date:Clock,setTimeout(){}})
+  const offer=detail=>window.dispatchEvent(new CustomEvent('pulse-preview',{detail:{received:now,...detail}}))
+  const {take}=window.PulseHandoff
+  assert.equal(take(),'')
+  offer({time:'05:00',day:'tomorrow',auto:true})
+  assert.deepEqual(JSON.parse(take()),{time:'05:00',day:'tomorrow'})
+  assert.equal(take(),'')
+  offer({talk:true})
+  window.dispatchEvent(new Event('gala-lock'))
+  assert.equal(take(),'')
+  offer({talk:true})
+  now+=90000
+  assert.equal(take(),'')
+  offer({time:'05:00',day:'today'})
+  offer({talk:true,start:true})
+  assert.deepEqual(JSON.parse(take()),{talk:true})
+  assert.equal(take(),'')
+  assert.equal(signals,5)
+})

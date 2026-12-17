@@ -36,6 +36,7 @@ public final class ChatPlanBridge {
     private final Activity host;
     private final WebView web;
     private final BooleanSupplier active;
+    private final Runnable clearIncoming;
     private final ExecutorService queue = Executors.newSingleThreadExecutor();
     private final SharedPreferences preferences;
     private final String hostId, profileSalt;
@@ -68,10 +69,11 @@ public final class ChatPlanBridge {
         String read() { return consent != null && consent.active() ? approved : standard; }
     }
 
-    public ChatPlanBridge(Activity host, WebView web, BooleanSupplier active) {
+    public ChatPlanBridge(Activity host, WebView web, BooleanSupplier active, Runnable clearIncoming) {
         this.host = host;
         this.web = web;
         this.active = active;
+        this.clearIncoming = clearIncoming;
         preferences = host.getSharedPreferences("pulse-plan-registrations", Context.MODE_PRIVATE);
         String id = preferences.getString("host", null);
         if (id == null) {
@@ -108,6 +110,7 @@ public final class ChatPlanBridge {
         try {
             JSONObject data = new JSONObject().put("state", state()).put("registered", accounts.length() > 0)
                 .put("signedIn", session != null).put("account", account).put("error", error)
+                .put("planEnabled", session != null && permitted(session.scope))
                 .put("sessionId", session == null ? null : session.sessionId).put("profileId", profileId)
                 .put("limit", limit);
             snapshot = new Snapshot(data, consent != null && consent.active() ? consent : null);
@@ -214,10 +217,24 @@ public final class ChatPlanBridge {
 
     @JavascriptInterface public void signIn(String lang) {
         host.runOnUiThread(() -> {
-            if (!visible() || current != null || dialog != null || session != null || revoking > 0) return;
+            if (!visible() || current != null || dialog != null || revoking > 0) return;
             english = "en".equals(lang);
             error = null;
             limit = false;
+            // Re-consent must be explicitly initiated in Pulse for the exact
+            // signed-in account. Keep the existing identity on cancellation.
+            if (session != null) {
+                if (permitted(session.scope)) return;
+                for (int i = 0; i < accounts.length(); i++) {
+                    JSONObject saved = accounts.optJSONObject(i);
+                    if (saved != null && session.client.equals(saved.optString("client"))
+                            && session.subject.equals(saved.optString("binding"))) {
+                        startSignIn(i, null);
+                        return;
+                    }
+                }
+                return;
+            }
             if (hostId == null || profileSalt == null) {
                 error = t("Не удалось сохранить идентификатор устройства.", "Could not save this installation’s ID.");
                 publish(null, null, false);
@@ -244,13 +261,14 @@ public final class ChatPlanBridge {
 
     private void startSignIn(int index, ChatPlanClient.RegistrationRetry selectedRetry) {
         JSONObject saved = index < 0 ? null : accounts.optJSONObject(index);
-        ChatPlanClient job = new ChatPlanClient(SystemClock::elapsedRealtime);
+        boolean reconsent = saved != null && session != null && !permitted(session.scope);
+        ChatPlanClient job = new ChatPlanClient(SystemClock::elapsedRealtime, host.getPackageName());
         current = job;
         publish(null, null, false);
         queue.execute(() -> {
             try {
                 Session next = job.authorize(hostId, saved == null ? null : saved.getString("client"),
-                    saved == null ? null : saved.getString("binding"), saved != null && saved.optBoolean("reconsent"),
+                    saved == null ? null : saved.getString("binding"), reconsent,
                     selectedRetry, english, url -> host.runOnUiThread(() -> {
                         if (current != job) return;
                         if (!visible()) { stop(); return; }
@@ -284,19 +302,14 @@ public final class ChatPlanBridge {
             String profile = next.profileId(profileSalt);
             boolean allowed = permitted(next.scope);
             updated.put(index, new JSONObject().put("client", next.client).put("binding", next.subject)
-                .put("reconsent", !allowed).put("welcomed", welcomed));
+                .put("welcomed", welcomed));
             require(preferences.edit().putString("accounts", updated.toString()).commit());
             accounts = updated;
-            if (!allowed) {
-                revoke(next);
-                finish(null, t("Разрешите использование тарифа при повторном входе.",
-                    "Allow ChatGPT plan usage when signing in again."), false);
-                return;
-            }
+            clearIncoming.run();
             session = next;
             profileId = profile;
             account = label(index);
-            welcome = welcomed ? -1 : index;
+            welcome = allowed && !welcomed ? index : -1;
             finish(null, null, false);
         } catch (Exception invalid) {
             revoke(next);
@@ -311,7 +324,8 @@ public final class ChatPlanBridge {
     @JavascriptInterface public void send(String id, String text, String lang, String login, String conversation) {
         host.runOnUiThread(() -> {
             if (!visible() || !sameLogin(login) || id == null || !id.matches("[A-Za-z0-9_-]{1,64}")) return;
-            if (current != null || dialog != null || conversation == null || !conversation.matches("[A-Za-z0-9_-]{1,64}")) {
+            if (!permitted(session.scope) || current != null || dialog != null || conversation == null
+                    || !conversation.matches("[A-Za-z0-9_-]{1,64}")) {
                 publish(id, null, true);
                 return;
             }
@@ -522,7 +536,7 @@ public final class ChatPlanBridge {
     }
 
     @JavascriptInterface public void cancel() {
-        host.runOnUiThread(() -> { if (visible() && session == null && revoking == 0) stop(); });
+        host.runOnUiThread(() -> { if (visible() && current != null && requestId == null && revoking == 0) stop(); });
     }
 
     @JavascriptInterface public void signOut() {
@@ -546,6 +560,7 @@ public final class ChatPlanBridge {
     }
 
     private void disconnect(boolean forget, String issue) {
+        clearIncoming.run();
         snapshot = null;
         Session prior = session;
         session = null;

@@ -30,6 +30,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         mask.rootViewController = UIViewController()
         mask.rootViewController?.view.backgroundColor = Gate.background
         curtain = mask
+        receive(connectionOptions.urlContexts)
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        receive(contexts)
+    }
+
+    // Both cold and warm starts use the same one-shot inbox as App Intents.
+    // Never use a caller-provided string as a URL to open or as a voice command.
+    private func receive(_ contexts: Set<UIOpenURLContext>) {
+        guard contexts.count == 1, let url = contexts.first?.url,
+              let draft = LaunchDraft(url: url) else { return }
+        Inbox.shared.offer(.launch(draft))
     }
 
     func sceneWillResignActive(_ scene: UIScene) {

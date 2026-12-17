@@ -299,9 +299,17 @@ export function parseAlarm(text) {
   if (typeof text !== 'string' || text.length > 300) return null
   let phrase = text.trim().toLowerCase().replace(/ё/g, 'е').replace(/[.!?]+$/, '')
     .replace(/[,;]+/g, ' ').replace(/\s+/g, ' ').trim()
+  // Recognise only the name of this app and references to this phone.
+  // Leave the entire remaining sentence (including negations) to the parser.
+  if (/(?:^| )(?:будильник|разбуди|alarm|wake)(?= |$)/.test(phrase)) {
+    phrase=phrase
+      .replace(/(?:^| )(?:(?:в|через|с помощью) (?:приложени[еяи] )?[«"]?(?:пульс[уеа]?|pulse)[»"]?|на (?:моем |этом )?(?:айфоне|iphone|телефоне|андроиде|android))(?= |$)/g,'')
+      .replace(/(?:^| )(?:(?:in|via|through|using) (?:the )?pulse(?: app)?|on (?:my|this) (?:iphone|android phone|phone))(?= |$)/g,'')
+      .trim()
+  }
   for (let n = 0; n < 4; n++) {
-    phrase = stripName(phrase).replace(/^(?:(?:hey )?(?:iskra|pulse)[ :—-]+|please )/, '')
-    phrase = phrase.replace(/^(?:искра|точка|гала|галя|gala|galya|пожалуйста|(?:(?:в|через|с помощью) (?:приложени[ея] )?)?[«"]?(?:пульс[ае]?|pulse)[»"]?)[ :—-]+(?:и )?/, '')
+    phrase = stripName(phrase).replace(/^(?:(?:hey )?(?:iskra|pulse|dot)[ :—-]+|please )/, '')
+    phrase = phrase.replace(/^(?:искра|точка|дот|гала|галя|gala|galya|пожалуйста|(?:(?:в|через|с помощью) (?:приложени[ея] )?)?[«"]?(?:пульс[уеа]?|pulse)[»"]?)[ :—-]+(?:и )?/, '')
   }
   phrase = phrase.replace(/ пожалуйста(?= |$)/g, '')
     .replace(/^(?:на )?(завтра|сегодня) ((?:поставь|заведи|установи|разбуди|будильник) .+)$/, '$2 $1')
@@ -391,9 +399,13 @@ function isoDay(d) {
 }
 export function anchorAlarm(value,created) {
   validateAlarm(value)
-  if(!/^(?:today|tomorrow) /.test(value))return value
+  if(!value||/^\d{4}-/.test(value))return value
   const base=new Date(created)
-  if(!Number.isFinite(+base))fail()
+  if(created==null||!Number.isFinite(+base))fail()
+  if(value.startsWith('+')||/^\d{2}:/.test(value)){
+    const {target,time}=resolveAlarm(value,base)
+    return validateAlarm(isoDay(target)+' '+time)
+  }
   base.setHours(12,0,0,0)
   if(value.startsWith('tomorrow'))base.setDate(base.getDate()+1)
   return validateAlarm(isoDay(base)+' '+value.slice(-5))
@@ -414,6 +426,143 @@ export function alarmFromLink(query) {
      !/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\d{2}:\d{2}$/.test(time))return null
   try{return validateAlarm(date+' '+time)}catch{return null}
 }
+// External handoffs are deliberately limited to an editable, dated preview.
+// Fix the day once. A late confirmation must never reschedule for another day.
+export function handoffAlarm(payload, now = new Date()) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      Object.keys(payload).length !== 2 || !Object.hasOwn(payload,'day') ||
+      !Object.hasOwn(payload,'time') || !(now instanceof Date) || !Number.isFinite(+now)) return null
+  const {day,time}=payload
+  if (!['next','today','tomorrow'].includes(day) || typeof time !== 'string' ||
+      !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return null
+  try {
+    const {target}=resolveAlarm(day==='next'?time:day+' '+time,now)
+    return validateAlarm(isoDay(target)+' '+time)
+  } catch { return null }
+}
+
+function formattedTime(target) {
+  return isEN ? target.toLocaleTimeString(locale,{hour:'numeric',minute:'2-digit'}) : localClock(target)
+}
+function formattedDate(target) {
+  return target.toLocaleDateString(locale,{day:'numeric',month:'long',year:'numeric'})
+}
+function relativeDay(target,now) {
+  const days=(localDay(target)-localDay(now))/86400000
+  return t(['Сегодня','Завтра','Послезавтра'],['Today','Tomorrow','The day after tomorrow'])[days]||''
+}
+
+// An AlarmKit read never asks for permission. Correlate each reply with one
+// visible screen. Invalidate older snapshots on local writes and removals.
+function observeScheduled(requestID,update) {
+  const channel=window.PulseIOSAlarmKit===true&&window.webkit?.messageHandlers?.pulseAlarmStatus
+  if(!channel?.postMessage)return {invalidate(){},close(){}}
+  let id,deadline,refresh
+  function invalidate(){
+    id=null
+    clearTimeout(deadline)
+  }
+  function receive({detail}){
+    if(!id||detail?.id!==id||document.hidden)return
+    invalidate()
+    const values=detail.alarms
+    if(detail.status!=='ok'||!Array.isArray(values)||
+      !values.every(at=>Number.isSafeInteger(at)&&at>0&&at<=253402300799000&&at%60000===0)){
+      update(null)
+      return
+    }
+    const now=Date.now()
+    update(new Set(values.filter(at=>at>now).sort((a,b)=>a-b)))
+  }
+  function check(){
+    invalidate()
+    clearTimeout(refresh)
+    if(document.hidden)return
+    refresh=setTimeout(check,60000)
+    try{
+      id=requestID()
+      deadline=setTimeout(()=>{invalidate();update(null)},8000)
+      channel.postMessage({id})
+    }catch{invalidate();update(null)}
+  }
+  window.addEventListener('pulse-alarm-status',receive)
+  document.addEventListener('visibilitychange',check)
+  check()
+  return {invalidate,close(){
+    invalidate()
+    clearTimeout(refresh)
+    window.removeEventListener('pulse-alarm-status',receive)
+    document.removeEventListener('visibilitychange',check)
+  }}
+}
+
+// The home card exists only while the phone reports a future Pulse alarm.
+// Never infer one from a draft, a shortcut, a Clock intent or a local cache.
+export function mountScheduled(root,requestID=()=>crypto.randomUUID()) {
+  const list=window.webkit?.messageHandlers?.pulseShowAlarms
+  let alarms=new Set(),timer,nearest
+  root.hidden=true
+  const card=document.createElement('section')
+  card.className='wake-card'
+  card.innerHTML=`
+    <div class="wake-head"><span>${t('Следующий будильник Pulse','Next Pulse alarm')}</span>
+      <button class="quiet" type="button">${t('Все','View all')}</button></div>
+    <div class="wake-values">
+      <div><strong></strong><span></span></div>
+      <div><b role="timer" aria-live="off"></b><span>${t('До подъёма','Until wake-up')}</span></div>
+    </div>`
+  const button=card.querySelector('button'),wake=card.querySelector('strong')
+  const day=card.querySelector('.wake-values span'),remaining=card.querySelector('b')
+  button.hidden=!list?.postMessage
+  button.onclick=()=>list?.postMessage(null)
+  function render(){
+    clearTimeout(timer)
+    const now=new Date()
+    nearest=[...alarms].find(at=>at>now)
+    root.hidden=!nearest||document.hidden
+    if(root.hidden){
+      card.remove()
+      return
+    }
+    const target=new Date(nearest),ms=nearest-now
+    const duration=sleepDuration(ms)
+    wake.textContent=formattedTime(target)
+    day.textContent=relativeDay(target,now)||formattedDate(target)
+    remaining.textContent=duration.digits
+    remaining.setAttribute('aria-label',duration.spoken)
+    if(card.parentNode!==root)root.replaceChildren(card)
+    timer=setTimeout(render,ms%1000||1000)
+  }
+  function reset(){
+    if(document.hidden){alarms.clear();render()}
+  }
+  const observer=observeScheduled(requestID,set=>{alarms=set||new Set();render()})
+  function removed({detail}){
+    if(!alarms.delete(detail?.at))return
+    observer.invalidate()
+    render()
+  }
+  window.addEventListener('pulse-alarm-removed',removed)
+  document.addEventListener('visibilitychange',reset)
+  const cleanup=()=>{
+    observer.close()
+    clearTimeout(timer)
+    window.removeEventListener('pulse-alarm-removed',removed)
+    document.removeEventListener('visibilitychange',reset)
+    alarms.clear()
+    nearest=null
+    card.remove()
+    root.hidden=true
+  }
+  cleanup.read=()=>{
+    if(!nearest||nearest<=Date.now()||root.hidden)return ''
+    const target=new Date(nearest),time=formattedTime(target)
+    const date=formattedDate(target),wait=sleepDuration(nearest-Date.now()).spoken
+    return t('Подъём '+date+' в '+time+'. До будильника осталось '+wait+'.',
+      'Wake up on '+date+' at '+time+'. '+wait+' until your alarm.')
+  }
+  return cleanup
+}
 function isAppleWeb() {
   const nav=window.navigator
   return !window.webkit?.messageHandlers?.pickPhone &&
@@ -426,7 +575,7 @@ const shortcutReturns = new WeakMap()
 const shortcutKey = 'pulse-alarm-shortcut-ready'
 
 export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.randomUUID(),
-    openShortcut=url=>window.location.assign(url)}) {
+    openInstalled,openShortcut=url=>window.location.assign(url)}) {
   const bridge = window.PulseAndroid
   const android = typeof bridge?.setAlarm === 'function'
   const native = window.webkit?.messageHandlers
@@ -449,7 +598,11 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
         <path fill="#ade7ff" d="M137 6a14 14 0 1 0 7 17 13 13 0 0 1-7-17Z"/>
         <path stroke="#b09bff" stroke-width="2" d="M151 7v8m-4-4h8"/>
       </svg>
-      <span>${t('На сон, если лечь сейчас', 'Sleep time if you go to bed now')}</span>
+      <div id="wake-receipt" hidden>
+        <span><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>${t('Будильник включён в iOS','Alarm set in iOS')}</span>
+        <strong id="wake-target"></strong>
+      </div>
+      <span id="sleep-label">${t('На сон, если лечь сейчас', 'Sleep time if you go to bed now')}</span>
       <div role="timer" aria-live="off" id="sleep-time">—</div>
       <div id="sleep-date"></div>
     </div>
@@ -462,6 +615,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     <p id="sleep-note" class="fine"></p>
     <p id="sleep-error" class="warning" role="alert" hidden></p>
     <p id="alarm-state" class="fine" role="status" hidden></p>
+    <button type="button" class="secondary" id="alarm-installed" hidden>${t('Открыть в установленном Pulse','Open in the installed Pulse app')}</button>
     <button type="button" class="primary" id="alarm-set" hidden></button>
     <p class="fine" id="alarm-help"></p>
     <div id="shortcut-options" hidden>
@@ -490,6 +644,8 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   root.replaceChildren(panel)
   const get = id => panel.querySelector('#' + id)
   const field = get('alarm-time'), day = get('alarm-day'), submit = get('alarm-set')
+  const installed=get('alarm-installed')
+  const canTransfer=typeof openInstalled==='function'&&!kit&&!android
   const calendar=get('alarm-calendar'), calendarRow=get('alarm-calendar-row')
   const note = get('sleep-note'), warning = get('sleep-error'), display = get('sleep-time'), date = get('sleep-date')
   const status=get('alarm-state'), list=get('alarm-list')
@@ -511,13 +667,20 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     : safari
     ? ''
     : t('Здесь доступен только расчёт. Установите будильник в «Часах» телефона.', 'This preview only shows how much time you have. Set the alarm in the Clock app on your phone.')
-  let plan, timer, zone, pending, timeout, closed=false, confirmed=0, lastDate='', handoff=0
+  let plan, timer, zone, pending, timeout, closed=false, confirmed=new Set(), lastDate='', handoff=0
+  const receipt=get('wake-receipt'),wake=get('wake-target')
+  const help=get('alarm-help'),initialHelp=help.textContent
+  const androidCheck=t('Установка не подтверждена. Проверьте день, время и включение в «Часах».','Alarm not confirmed. Check the day, time and alarm switch in Clock.')
   const previewOnly=t('Расчёт готов. Будильник ещё не установлен.','Preview only. No alarm has been set.')
   const uncertain=t('Нет подтверждения от iOS. Проверьте «Будильники Pulse» перед повтором.','No confirmation from iOS. Check Pulse alarms before trying again.')
   function report(message,ok=false){
     status.hidden=!message
     status.textContent=message
     status.classList.toggle('success',ok)
+    receipt.hidden=!ok
+    panel.classList.toggle('scheduled',ok)
+    wake.textContent=ok?wakeTime():''
+    if(kit)help.textContent=ok?t('Выбор нового времени не отменит этот будильник. Для отмены откройте «Будильники Pulse».','Choosing a new time keeps this alarm. To cancel it, open Pulse alarms.'):initialHelp
   }
   const checkClock=t('Браузер не видит результат. Проверьте будильник в «Часах» перед повтором.','The browser cannot verify the result. Check Clock before trying again.')
   function setupState(){
@@ -604,6 +767,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   }
   function problem(message) {
     plan = null
+    installed.hidden=true
     if(safari){ready.disabled=true;get('shortcut-target').textContent='';siriText('')}
     clearTimeout(timer)
     warning.hidden = false
@@ -616,14 +780,14 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     report('')
   }
   function wakeTime() {
-    return isEN ? plan.target.toLocaleTimeString(locale, {hour:'numeric', minute:'2-digit'}) : plan.time
+    return formattedTime(plan.target)
   }
   function dateText() {
-    return plan.target.toLocaleDateString(locale,{day:'numeric',month:'long',year:'numeric'})
+    return formattedDate(plan.target)
   }
   function actions(now) {
     const at=+plan.target
-    const saved=confirmed===at
+    const saved=confirmed.has(at)
     let reason=''
     if(kit) {
       submit.textContent=saved?t('Будильник установлен','Alarm scheduled'):t('Установить в iOS','Set iOS alarm')
@@ -644,7 +808,23 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     if(note.textContent!==message)note.textContent=message
     note.hidden=!message
     submit.disabled=!!(reason||saved||pending||handoff===at)
+    installed.hidden=!transfer(now)
     if(safari)ready.disabled=submit.disabled
+  }
+  function transfer(now){
+    if(!canTransfer||closed||!plan||plan.repeated||+plan.target<=now)return null
+    const days=(localDay(plan.target)-localDay(now))/86400000
+    if(days!==0&&days!==1)return null
+    return {day:days===0?'today':'tomorrow',time:plan.time}
+  }
+  installed.onclick=()=>{
+    tick()
+    const payload=transfer(new Date())
+    if(!payload)return
+    report(t('Проверьте дату и подтвердите установку в приложении Pulse. Браузер не видит результат.','Check the date and confirm in Pulse. The browser cannot verify the result.'))
+    try{openInstalled(payload)}catch{
+      report(t('Не удалось открыть приложение. Проверьте будильник вручную.','Could not open the app. Check your alarm manually.'))
+    }
   }
   function tick(announce=false) {
     clearTimeout(timer)
@@ -654,7 +834,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     if(zone!==Intl.DateTimeFormat().resolvedOptions().timeZone||plan.time!==localClock(plan.target))
       return problem(t('Часовой пояс изменился. Укажите время заново.', 'Your time zone changed. Choose the time again.'))
     const days=(localDay(plan.target)-localDay(now))/86400000
-    const when=t(['Сегодня','Завтра','Послезавтра'],['Today','Tomorrow','The day after tomorrow'])[days]||''
+    const when=relativeDay(plan.target,now)
     const duration=sleepDuration(ms)
     display.textContent=duration.digits
     display.setAttribute('aria-label',duration.spoken)
@@ -667,9 +847,11 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       lastDate=today
       calendar.min=today
     }
-    date.textContent=[when,dateText()].filter(Boolean).join(', ')+' · '+time
+    const calendarText=[when,dateText()].filter(Boolean).join(', ')
+    date.textContent=confirmed.has(+plan.target)?calendarText:calendarText+' · '+time
     actions(now)
-    if(announce)say?.(t(
+    if(announce&&confirmed.has(+plan.target))say?.(confirmation())
+    else if(announce)say?.(t(
       'Подъём '+dateText()+' в '+time+'. На сон '+duration.spoken+'. '+(kit?'Подтвердите установку в iOS.':android?'Проверьте время перед передачей в Часы.':'Проверьте будильник в Часах.'),
       'Wake up on '+dateText()+' at '+time+'. You have '+duration.spoken+' to sleep. '+(kit?'Confirm the iOS alarm.':android?'Check the time before sending it to Clock.':'Check your alarm in Clock.')
     ))
@@ -689,7 +871,8 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       calendarRow.hidden=day.value!=='date'
       warning.hidden=true
       if(handoff===+plan.target)report(checkClock)
-      else report(confirmed===+plan.target?t('iOS подтвердила установку.','Scheduled by iOS.'):previewOnly,confirmed===+plan.target)
+      else if(confirmed.has(+plan.target))report(confirmation(),true)
+      else report(previewOnly)
       tick(announce)
     }catch(error){problem(error.message)}
   }
@@ -699,6 +882,9 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     preview(field.value&&prefix+field.value)
   }
   for(const button of offsets)button.onclick=()=>preview('+'+Number(button.dataset.hours)*60,true)
+  function confirmation(){
+    return t('iOS подтвердила будильник на ','iOS scheduled an alarm for ')+dateText()+' · '+wakeTime()
+  }
   function finish(result) {
     if(closed||!pending||pending.id!==result?.id||pending.at!==result.at)return
     clearTimeout(timeout)
@@ -706,13 +892,17 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     busy(false)
     if(!plan||+plan.target!==result.at)return
     const ok=result.status==='scheduled'
-    if(ok)confirmed=result.at
+    if(ok){
+      observer?.invalidate()
+      confirmed.add(result.at)
+    }
     tick()
     if(!plan)return
     if(ok){
-      const answer=t('iOS подтвердила будильник на ','iOS scheduled an alarm for ')+dateText()+' · '+wakeTime()
+      const answer=confirmation()
       report(answer,true)
-      say?.(answer)
+      say?.(answer+t('. На сон осталось ','. Time left to sleep is ')+display.getAttribute('aria-label')+'.')
+      panel.scrollIntoView?.({block:'start'})
       return
     }
     const errors={
@@ -724,8 +914,9 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   }
   const receive=event=>finish(event.detail)
   function removed(event){
-    if(closed||!confirmed||event.detail?.at!==confirmed)return
-    confirmed=0
+    if(closed||!Number.isSafeInteger(event.detail?.at))return
+    observer?.invalidate()
+    confirmed.delete(event.detail.at)
     if(plan&&+plan.target===event.detail.at){report(t('Будильник отменён.','Alarm cancelled.'));tick()}
   }
   function review(){
@@ -733,6 +924,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     if(!plan)return warning.textContent
     if(submit.disabled)return note.textContent||status.textContent
     if(kit){
+      observer?.invalidate()
       pending={id:requestID(),at:+plan.target}
       busy(true)
       report(t('Ожидаю подтверждения iOS…','Waiting for iOS confirmation…'))
@@ -744,15 +936,24 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     if(!android||plan.manual)return safari
       ? t('Проверьте время и нажмите «','Review the time and tap “')+submit.textContent+t('».','”.')
       : t('Установите будильник в «Часах» вручную.','Set the alarm manually in the Clock app.')
-    try{bridge.setAlarm(plan.target.getHours(),plan.target.getMinutes(),+plan.target)}
-    catch{return t('Откройте «Часы» на телефоне и проверьте будильник вручную.','Open Clock on your phone and check the alarm manually.')}
+    try{
+      bridge.setAlarm(plan.target.getHours(),plan.target.getMinutes(),+plan.target)
+      report(androidCheck)
+    }catch{
+      report(androidCheck)
+      return t('Откройте «Часы» на телефоне и проверьте будильник вручную.','Open Clock on your phone and check the alarm manually.')
+    }
     return ''
   }
   submit.onclick=()=>{
     tick()
     if(!plan||submit.disabled)return
     if(safari)return configured?runShortcut(false):showSetup()
-    if(android&&plan.manual){bridge.showAlarms();return}
+    if(android&&plan.manual){
+      report(androidCheck)
+      try{bridge.showAlarms()}catch{notify(androidCheck)}
+      return
+    }
     const message=review()
     if(message)notify(message)
   }
@@ -798,8 +999,21 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       if(returning?.setup&&plan)setup.open=true
     }
   }
+  const observer=kit?observeScheduled(requestID,set=>{
+    if(closed||pending)return
+    const wasSaved=plan&&confirmed.has(+plan.target)
+    confirmed=set||new Set()
+    if(!plan)return
+    const saved=confirmed.has(+plan.target)
+    if(saved===wasSaved)return
+    tick()
+    if(!plan)return
+    if(saved)report(confirmation(),true)
+    else report(set?t('Этого времени больше нет в списке будильников Pulse.','This time is no longer listed in Pulse alarms.'):uncertain)
+  }):null
   const cleanup=()=>{
     closed=true
+    observer?.close()
     clearTimeout(timer)
     clearTimeout(timeout)
     window.removeEventListener('pulse-alarm',receive)

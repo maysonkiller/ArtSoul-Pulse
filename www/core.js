@@ -206,6 +206,9 @@ function addressed(text) {
     const before = text
     text = stripGreeting(text).replace(/^(?:пожалуйста|будь добра?|плиз|please|(?:could|can|would|will) you|i (?:want to|would like to)|(?:можешь|можно|давай|хочу)(?: мне)?)[\s,:;.!?…—–-]+/iu, '')
     text = stripName(text).trim()
+    text = text.replace(/^(?:дот|дотс|dots|через пульсу|с помощью пульса|(?:через|с помощью) artsoul pulse)[\s,.:;!?…—–-]+/iu,'')
+      .replace(/^(?:на (?:мо[её]м )?(?:айфоне|телефоне|iphone)|on my (?:phone|iphone))[\s,.:;!?…—–-]+(?=открой|покажи|включи|найди|поставь|разбуди|open|show|play|set|wake)/iu,'')
+      .replace(/^(открой|покажи|включи|найди|open|show|play|find) (?:мне )?(?:на (?:мо[её]м )?(?:айфоне|телефоне|iphone)|on my (?:phone|iphone)) (?:через (?:пульс[ау]?|pulse) )?/iu,'$1 ')
     text = text.replace(/^(?:искра|точка|гала|галя|galya|gala|iskra|spark|dot|(?:(?:через|в|подключись к|с помощью) (?:приложени[еюя] )?|(?:through|via|using|in|connect to) (?:the )?)?[«"]?(?:пульс[уеа]?|pulse)[»"]?(?: app)?)[\s,:;.!?…—–-]+(?:(?:и|and)\s+)?/iu, '')
     if (text === before) break
   }

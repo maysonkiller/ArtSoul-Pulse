@@ -5,6 +5,25 @@ import AlarmKit
 import SwiftUI
 #endif
 
+/// A read-only local lookup. Never expose an AlarmKit ID or user content.
+struct PulseAlarmCheck {
+    let id: String
+
+    init?(body: Any) {
+        guard let fields = body as? [String: Any], fields.count == 1,
+              let id = fields["id"] as? String, id.utf8.count == 36,
+              let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id.lowercased()
+        else { return nil }
+        self.id = id
+    }
+
+    static func detail(id: String, records: [PulseAlarmRecord]?, now: Date = Date()) -> [String: Any] {
+        guard let records else { return ["id": id, "status": "unavailable"] }
+        let times = records.filter { $0.date > now }.sorted { $0.date < $1.date }.map(\.milliseconds)
+        return ["id": id, "status": "ok", "alarms": times]
+    }
+}
+
 /// The web page proposes one absolute instant. Only the native alert can approve it.
 /// The request ID correlates answers and is never used as an AlarmKit identifier.
 struct PulseAlarmRequest: Equatable {
@@ -121,7 +140,8 @@ private struct SystemPulseAlarms: PulseAlarmStore {
     }
 
     func pending() throws -> [PulseAlarmRecord] {
-        try manager.alarms.compactMap(record).sorted { $0.date < $1.date }
+        guard manager.authorizationState == .authorized else { throw CocoaError(.fileReadNoPermission) }
+        return try manager.alarms.compactMap(record).sorted { $0.date < $1.date }
     }
 
     func create(_ date: Date) async throws -> PulseAlarmRecord? {
