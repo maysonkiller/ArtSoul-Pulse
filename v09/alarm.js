@@ -397,6 +397,31 @@ export function sleepDuration(ms) {
 function isoDay(d) {
   return [d.getFullYear(),two(d.getMonth()+1),two(d.getDate())].join('-')
 }
+// A correction applies only to a currently visible, unsubmitted draft.
+// No words from a provider response or from a URL are interpreted here.
+export function alarmShift(text) {
+  if(typeof text!=='string'||text.length>100)return 0
+  const phrase=text.toLowerCase().trim().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
+  const ru=/^(?:(?:давай|сдвинь|перенеси)(?: будильник)? )?(?:на )?([\dа-яё]+(?: [а-яё]+)?) (минут[ыуа]?|мин|час|часа) (позже|позднее|раньше)$/.exec(phrase)
+  const match=ru||/^(?:(?:make it|move it|move the alarm) )?([\da-z]+(?:[ -][a-z]+)?) (minutes?|mins?|hours?) (later|earlier)$/.exec(phrase)
+  if(!match)return 0
+  try{
+    const words=match[1].split(/[ -]/)
+    const n=(ru?number:englishNumber)(words)
+    const minutes=n*(/^(час|hour)/.test(match[2])?60:1)
+    if(words.length||minutes<1||minutes>180)return 0
+    return /^(раньше|earlier)$/.test(match[3])?-minutes:minutes
+  }catch{return 0}
+}
+export function shiftedAlarm(at,delta,now=new Date()){
+  if(!Number.isSafeInteger(at)||at<=+now||!Number.isInteger(delta)||!delta||Math.abs(delta)>180)fail()
+  const date=new Date(at+delta*60000)
+  const value=isoDay(date)+' '+localClock(date)
+  const result=resolveAlarm(value,now)
+  if(result.repeated||+result.target!==+date||date.getTimezoneOffset()!==new Date(at).getTimezoneOffset())
+    fail(t('Проверьте новое время вручную из-за перевода часов.','Check the new time manually because the clocks change.'))
+  return value
+}
 export function anchorAlarm(value,created) {
   validateAlarm(value)
   if(!value||/^\d{4}-/.test(value))return value
@@ -1027,5 +1052,14 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     return t('До '+plan.time+' осталось '+duration,duration+' left until '+wakeTime())
   }
   cleanup.requestReview=review
+  cleanup.shift=delta=>{
+    if(closed||pending||!plan||handoff===+plan.target||confirmed.has(+plan.target))
+      return t('Можно сдвинуть только черновик. Проверьте уже установленные сигналы.','Only a pending draft can move. Check any scheduled alarms.')
+    if(zone!==Intl.DateTimeFormat().resolvedOptions().timeZone)
+      return t('Часовой пояс изменился. Укажите время заново.','Time zone changed. Choose a new time.')
+    const value=shiftedAlarm(+plan.target,delta)
+    preview(value)
+    return t('Черновик. Подъём ','Draft. Wake up on ')+dateText()+' · '+wakeTime()+'. '+cleanup.read()
+  }
   return cleanup
 }

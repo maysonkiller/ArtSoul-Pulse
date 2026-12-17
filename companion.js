@@ -1,5 +1,5 @@
 import {guard, interpret, isOpenRequest, labels, normalizeRequest, screenFor, telegramSearch} from './core.js'
-import {resolveAlarm, sleepDuration} from './alarm.js'
+import {resolveAlarm, sleepDuration, alarmShift, shiftedAlarm} from './alarm.js'
 import {controlFor} from './controls.js'
 import {icon} from './ui.js'
 import {workspaceCommand} from './workspace.js'
@@ -151,6 +151,15 @@ export function createDialogue() {
       const error = alarmError(previousAlarm.alarm, now)
       if (error) return reply(error)
       return preview({...previousAlarm,alarmValue:previousAlarm.alarm.value})
+    }
+    const delta=previousAlarm && alarmShift(command)
+    if(delta){
+      const error=alarmError(previousAlarm.alarm,now)
+      if(error)return reply(error)
+      try{
+        const alarmValue=shiftedAlarm(previousAlarm.alarm.at,delta,now)
+        return preview({...previousAlarm,alarmValue,value:alarmValue})
+      }catch(error){ return reply(error.message) }
     }
     if (repeat) {
       return reply(last || previousAnswer || t('С чего начнём?', 'Where shall we start?'), previous, pending)
