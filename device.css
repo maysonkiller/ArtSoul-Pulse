@@ -1,0 +1,35 @@
+.device-links,.device-meta,.install-title,.save-voice,.device-row,.offline-ready .offline-badge{display:flex;align-items:center;gap:12px}
+.device-links,.device-meta{justify-content:space-between}
+.device-links{border-block:1px solid var(--border);margin:7px 0 16px;flex-wrap:wrap;gap:0 6px}
+.device-links svg,.device-panel .quiet svg,.install-guide svg{color:var(--mint)}
+.device-panel{margin-bottom:20px}
+.device-meta{color:var(--mint);font-size:.92rem;margin-top:-3px}
+.device-panel>h1{font-size:clamp(1.6rem,6.9vw,2.1rem);margin-top:5px}
+.device-panel p{line-height:1.45}
+.device-group{background:linear-gradient(125deg,#182637,#161b25);padding-inline:15px;border:1px solid #2e3b50;border-radius:22px}
+.device-row{justify-content:flex-start;background:none;width:100%;text-align:left;letter-spacing:-.02em;min-height:78px;border-radius:0;padding:13px 0}
+.device-row+.device-row{border-top:1px solid #2d3747}
+.device-row svg,.device-panel .secondary svg{color:#8edff1;flex-shrink:0}
+.device-row span{flex:1;min-width:0;overflow-wrap:anywhere}
+.device-row b{font-size:.875rem;letter-spacing:0;text-align:right;font-weight:500;max-width:34%;overflow-wrap:anywhere;color:var(--soft)}
+.device-row b.ready,.offline-badge,#device-result{color:var(--mint)}
+.device-row small,.save-voice small{font-size:.875rem;line-height:1.33;letter-spacing:0;margin:4px 0 0}
+.save-voice{align-items:flex-start;cursor:pointer;margin:20px 2px}
+.save-voice input{appearance:none;flex:none;border:0;width:44px;min-height:26px;height:26px;padding:3px;border-radius:18px;margin:1px 0 0;cursor:pointer;background:#414961}
+.save-voice input:before{display:block;content:'';width:20px;height:20px;border-radius:20px;background:#fff}
+.save-voice input:checked{background:var(--mint)}
+.save-voice input:checked:before{transform:translateX(18px);background:#10232c}
+.save-voice span{font-size:1rem}
+.install-title{gap:17px}
+.install-title img{border-radius:19px;border:1px solid #2d384c}
+.install-title h1{font-size:1.85rem;margin:0}
+.install-title p{margin:4px 0 0}
+.install-guide summary{font-size:1.08rem;cursor:pointer;font-weight:600}
+.install-guide p{font-size:.93rem;margin-bottom:0}
+.guide-steps{list-style:none;padding:0;counter-reset:guide;margin:14px 0 0}
+.guide-steps li{position:relative;padding-left:40px;margin-bottom:16px;line-height:1.43}
+.guide-steps li::before{counter-increment:guide;content:counter(guide);background:#244045;color:var(--mint);border-radius:50%;position:absolute;left:0;top:-2px;display:grid;place-items:center;width:28px;height:28px;font-size:.925rem;font-weight:600}
+.guide-steps svg{vertical-align:middle}
+.offline-badge{display:none;font-size:.91rem}
+.offline-badge svg{flex-shrink:0}
+@media(max-width:370px){.device-row{gap:8px}.device-group{padding-inline:10px}.device-links .quiet{gap:4px}.device-links{justify-content:space-around}}
