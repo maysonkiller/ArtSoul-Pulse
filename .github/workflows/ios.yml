@@ -1,0 +1,114 @@
+name: Pulse iOS preview
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - "www/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pulse-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: ios
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Fetch sources
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check SDK and generate Xcode project
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          [[ "${sdk%%.*}" -ge 26 ]]
+          python3 check_localizations.py
+          if ! command -v xcodegen >/dev/null; then
+            brew install xcodegen
+          fi
+          brew list --versions xcodegen || true
+          xcodegen generate
+          mkdir -p "$RUNNER_TEMP/preview" "$RUNNER_TEMP/unsigned/Payload"
+          workspace="$RUNNER_TEMP/ArtSoul-Pulse"
+          mkdir -p "$workspace/ios"
+          cp -R Pulse Pulse.xcodeproj Tests project.yml "$workspace/ios/"
+          cp -R ../www "$workspace/"
+          ditto -c -k --keepParent --norsrc "$workspace" "$RUNNER_TEMP/preview/Pulse-Xcode.zip"
+
+      - name: Build unsigned device binary
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project Pulse.xcodeproj -scheme Pulse \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/device" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$RUNNER_TEMP/device/Build/Products/Release-iphoneos/Pulse.app"
+          test -f "$app/www/index.html"
+          test -f "$app/www/alarm.js"
+          test ! -f "$app/embedded.mobileprovision"
+          plutil -extract NSAlarmKitUsageDescription raw -o - "$app/Info.plist" | grep -q .
+          xcrun lipo "$app/Pulse" -verify_arch arm64
+          ditto --norsrc "$app" "$RUNNER_TEMP/unsigned/Payload/Pulse.app"
+          cd "$RUNNER_TEMP/unsigned"
+          /usr/bin/zip -q -r -y "$RUNNER_TEMP/preview/Pulse-unsigned.ipa" Payload
+          /usr/bin/unzip -tq "$RUNNER_TEMP/preview/Pulse-unsigned.ipa"
+
+      - name: Build iOS Simulator app
+        run: |
+          set -euo pipefail
+          xcodebuild -quiet -project Pulse.xcodeproj -scheme Pulse \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/simulator" build
+          app="$RUNNER_TEMP/simulator/Build/Products/Debug-iphonesimulator/Pulse.app"
+          test -f "$app/www/index.html"
+          ditto -c -k --keepParent --norsrc "$app" "$RUNNER_TEMP/preview/Pulse-Simulator.zip"
+          cd "$RUNNER_TEMP/preview"
+          echo "$GITHUB_SHA" > commit.txt
+          shasum -a 256 Pulse-Xcode.zip Pulse-Simulator.zip Pulse-unsigned.ipa commit.txt > SHA256SUMS.txt
+          echo 'Pulse-Xcode.zip is for personal signing on macOS. Pulse-unsigned.ipa requires signing before installation. Pulse-Simulator.zip is for the iOS Simulator only.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Share unsigned builds and generated project
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Pulse-iOS-unsigned-${{ github.sha }}
+          path: ${{ runner.temp }}/preview/
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Run XCTest on an available iPhone simulator
+        run: |
+          set -euo pipefail
+          phone=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          choices = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              match = re.search(r"\.iOS-(\d+)-(\d+)", runtime)
+              if match and int(match.group(1)) >= 26:
+                  for d in devices:
+                      if d["name"].startswith("iPhone"):
+                          choices.append((int(match.group(1)), int(match.group(2)), d["udid"]))
+          if not choices:
+              sys.exit("No iOS 26+ iPhone simulator is available on this runner.")
+          print(max(choices)[2])')
+          xcodebuild -project Pulse.xcodeproj -scheme Pulse -configuration Debug \
+            -destination "platform=iOS Simulator,id=$phone" \
+            -derivedDataPath "$RUNNER_TEMP/simulator" \
+            -parallel-testing-enabled NO test
