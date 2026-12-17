@@ -1,5 +1,57 @@
 import {t} from './locale.js'
 
+// Audio-only diagnostic for engines with getUserMedia but no MediaRecorder.
+// Always use the stream already acquired by the tap. Allocate at most 5 s.
+function pcmProbe(host, stream, ctx) {
+  const rate = ctx.sampleRate
+  const bytes = new DataView(new ArrayBuffer(44 + 10 * rate))
+  const source = ctx.createMediaStreamSource(stream)
+  const node = ctx.createScriptProcessor(4096,1,1)
+  let end = 44
+  return {
+    state:'inactive',
+    mimeType:'audio/wav',
+    start() {
+      this.state = 'recording'
+      node.onaudioprocess = event => {
+        const samples = event.inputBuffer.getChannelData(0)
+        for(let i=0; i<samples.length && end<bytes.byteLength; i++,end+=2){
+          const sample = Math.max(-1,Math.min(1,samples[i]))
+          bytes.setInt16(end,Math.round(sample * 32767),true)
+        }
+      }
+      source.connect(node)
+      node.connect(ctx.destination)
+    },
+    stop() {
+      this.state = 'inactive'
+      node.onaudioprocess = null
+      source.disconnect()
+      node.disconnect()
+      if(end>44 && this.ondataavailable){
+        const label = (offset,tag) => {
+          for(let i=0; i<tag.length; i++)bytes.setUint8(offset+i,tag.charCodeAt(i))
+        }
+        label(0,'RIFF')
+        bytes.setUint32(4,end-8,true)
+        label(8,'WAVEfmt ')
+        bytes.setUint32(16,16,true)
+        bytes.setUint16(20,1,true)
+        bytes.setUint16(22,1,true)
+        bytes.setUint32(24,rate,true)
+        bytes.setUint32(28,rate*2,true)
+        bytes.setUint16(32,2,true)
+        bytes.setUint16(34,16,true)
+        label(36,'data')
+        bytes.setUint32(40,end-44,true)
+        this.ondataavailable({data:new host.Blob([bytes.buffer.slice(0,end)],{type:this.mimeType})})
+      }
+      new Uint8Array(bytes.buffer).fill(0)
+      this.onstop?.()
+    }
+  }
+}
+
 // A short loopback test, independent of speech recognition and model access.
 export function mountMicTest(root, {notify, beforeStart} = {}) {
   const doc = root.ownerDocument, host = doc.defaultView
@@ -131,7 +183,8 @@ export function mountMicTest(root, {notify, beforeStart} = {}) {
   record.onclick = async () => {
     if (closed || session || doc.hidden || !panel.isConnected) return
     if (host.isSecureContext === false) return fail(t('Для микрофона откройте сайт по HTTPS.','Open the site over HTTPS to use the microphone.'))
-    if (!host.navigator.mediaDevices?.getUserMedia || !host.MediaRecorder) {
+    const AudioContext = host.AudioContext || host.webkitAudioContext
+    if (!host.navigator.mediaDevices?.getUserMedia || (!host.MediaRecorder && !AudioContext?.prototype?.createScriptProcessor)) {
       return fail(t('Запись недоступна. Откройте страницу в Safari или Chrome.','Recording is unavailable. Open the page in Safari or Chrome.'))
     }
     const s = session = {parts:[]}
@@ -146,7 +199,6 @@ export function mountMicTest(root, {notify, beforeStart} = {}) {
       const request = host.navigator.mediaDevices.getUserMedia({audio:true})
       // iOS may require creating the optional level meter during the tap.
       try {
-        const AudioContext = host.AudioContext || host.webkitAudioContext
         s.context = new AudioContext()
         s.context.resume().catch(() => {})
       } catch {}
@@ -157,7 +209,7 @@ export function mountMicTest(root, {notify, beforeStart} = {}) {
         return
       }
       s.stream = stream
-      const rec = s.rec = new host.MediaRecorder(stream)
+      const rec = s.rec = host.MediaRecorder ? new host.MediaRecorder(stream) : pcmProbe(host,stream,s.context)
       rec.ondataavailable = event => {
         if (session === s && !s.finalized && event.data?.size) s.parts.push(event.data)
       }
