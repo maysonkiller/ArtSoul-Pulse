@@ -19,6 +19,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 
 /** Android-independent validation and serialization for the direct public client. */
@@ -27,6 +28,7 @@ final class ChatPlanProtocol {
     static final String RESOURCE = "https://api.openai.com/v1";
     static final String DYNAMIC = "dynamic_agent_client";
     static final String SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+    static final String USAGE_LIMIT = "subscription_sharing_usage_limit_exceeded";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     static void require(boolean valid) throws IOException {
@@ -63,6 +65,7 @@ final class ChatPlanProtocol {
     }
 
     static final class Denied extends IOException {}
+    static final class UsageLimit extends IOException {}
     static final class Attempt {
         final String state = random(), nonce = random(), verifier = random();
         final String redirect, client, authorization;
@@ -148,6 +151,11 @@ final class ChatPlanProtocol {
     /** Return a host-bound subject digest. No email, ID token or raw subject enters preferences. */
     static String identity(String token, JSONObject jwks, String client, String nonce, String host, long now)
             throws Exception {
+        return identity(token, jwks, client, nonce, host, now, false);
+    }
+
+    private static String identity(String token, JSONObject jwks, String client, String nonce, String host,
+            long now, boolean refresh) throws Exception {
         require(token.length() <= 65536);
         String[] parts = token.split("\\.", -1);
         require(parts.length == 3);
@@ -173,7 +181,9 @@ final class ChatPlanProtocol {
         signature.update((parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII));
         require(signature.verify(Base64.getUrlDecoder().decode(parts[2])));
         JSONObject claims = jwtPart(parts[1]);
-        require(ISSUER.equals(string(claims,"iss")) && same(nonce, string(claims, "nonce"))
+        // OIDC Core 12.2 allows a refreshed ID token to omit the original nonce.
+        if (!refresh || claims.has("nonce")) require(same(nonce, string(claims, "nonce")));
+        require(ISSUER.equals(string(claims,"iss"))
             && integer(claims, "exp") > now && integer(claims, "iat") <= now + 60
             && (!claims.has("nbf") || integer(claims, "nbf") <= now));
         JSONArray audiences = claims.optJSONArray("aud");
@@ -193,32 +203,61 @@ final class ChatPlanProtocol {
     }
 
     static final class Session {
-        final String client, subject, access, refresh, scope;
+        final String client, subject, access, refresh, scope, sessionId;
+        private final String host, nonce;
         private final LongSupplier elapsed;
         private final long expires;
         // The serialized network queue publishes the successor before the UI callback.
         // Sign-out can therefore revoke the most recent grant even with a stale UI snapshot.
         private volatile Session successor;
+        private volatile boolean revoked, refreshDeferred;
         volatile boolean uncertainRotation;
-        Session(String client, String subject, JSONObject response, String previousScope,
+        Session(String client, String subject, JSONObject response, String host, String nonce,
                 LongSupplier elapsed) throws Exception {
+            this(client, subject, response, host, nonce, elapsed, null);
+        }
+        private Session(String client, String subject, JSONObject response, String host, String nonce,
+                LongSupplier elapsed, Session previous) throws Exception {
             this.elapsed = elapsed;
             this.client = client;
             this.subject = subject;
+            this.host = host;
+            this.nonce = nonce;
+            sessionId = previous == null ? UUID.randomUUID().toString() : previous.sessionId;
             require("Bearer".equalsIgnoreCase(string(response, "token_type")));
             access = string(response, "access_token");
             require(access.matches("[A-Za-z0-9._~+/=-]+"));
             refresh = string(response, "refresh_token");
-            scope = response.has("scope") ? string(response, "scope") : previousScope;
-            require(scope != null);
+            scope = response.has("scope") || previous == null ? string(response, "scope") : previous.scope;
             long seconds = integer(response, "expires_in");
             require(seconds > 0 && seconds <= 86400);
             expires = elapsed.getAsLong() + seconds * 1000L;
         }
-        boolean needsRefresh() { return expires - elapsed.getAsLong() < 60_000L; }
-        Session rotate(JSONObject tokens) throws Exception {
-            require(successor == null);
-            successor = new Session(client, subject, tokens, scope, elapsed);
+        boolean needsRefresh() { return refreshDeferred || expires - elapsed.getAsLong() < 60_000L; }
+        String profileId(String installSalt) throws Exception {
+            // subject is already a digest of the host, issued workspace client and verified subject.
+            require(installSalt != null && !installSalt.isEmpty());
+            return digest("pulse-plan-profile-v1\n" + ISSUER + "\n" + installSalt + "\n" + subject);
+        }
+        boolean usable() {
+            return successor == null && !uncertainRotation && !revoked && permitted(scope);
+        }
+        boolean canRetryRefresh() { return refreshDeferred && successor == null && !revoked && permitted(scope); }
+        void deferRefresh() { refreshDeferred = true; }
+        synchronized void beginRotation() throws IOException {
+            require(usable() || canRetryRefresh());
+            refreshDeferred = false;
+            uncertainRotation = true;
+        }
+        void markRevoked() { revoked = true; }
+        Session rotate(JSONObject tokens, JSONObject jwks, long now) throws Exception {
+            require(successor == null && uncertainRotation && !revoked);
+            // A refresh need not return an ID token. If present, verify before installing any credentials.
+            if (tokens.has("id_token")) {
+                String binding = identity(string(tokens, "id_token"), jwks, client, nonce, host, now, true);
+                require(same(subject, binding));
+            }
+            successor = new Session(client, subject, tokens, host, nonce, elapsed, this);
             return successor;
         }
         Session latest() {
@@ -243,9 +282,13 @@ final class ChatPlanProtocol {
     }
 
     static String request(String slug, String text) throws Exception {
+        return request(slug, text, new JSONArray());
+    }
+
+    static String request(String slug, String text, JSONArray history) throws Exception {
         require(!text.trim().isEmpty() && text.length() <= 8192);
         JSONObject turn = new JSONObject().put("role", "user").put("content", text);
-        return new JSONObject().put("model", slug).put("input", new JSONArray().put(turn))
+        return new JSONObject().put("model", slug).put("input", history.put(turn))
             .put("store", false).put("stream", true).toString();
     }
 
@@ -269,6 +312,9 @@ final class ChatPlanProtocol {
                 case "error":
                 case "response.failed":
                 case "response.incomplete":
+                    JSONObject response = event.optJSONObject("response");
+                    JSONObject error = (response == null ? event : response).optJSONObject("error");
+                    if (USAGE_LIMIT.equals((error == null ? event : error).optString("code"))) throw new UsageLimit();
                     throw new IOException();
                 default: break;
             }

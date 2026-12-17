@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.7.0 for iPhone and iPad
+# ArtSoul Pulse 0.8.0 for iPhone and iPad
 
 [Русская инструкция](README.md)
 
@@ -18,6 +18,12 @@ open Pulse.xcodeproj
 Select a simulator and run **Product → Test**. Repeat with the scheme language set to English and Russian. For a personal device, choose your development team and a unique bundle identifier under **Signing & Capabilities**. Select your iPhone and press **Run**. Set a device passcode before testing unlock.
 
 GitHub Actions builds both the unsigned iPhone archive and Simulator app. [Install a downloaded project](../docs/iphone-install.md#english). Check XCTest results for the selected commit. Device signing, permissions and ringing still need on-device verification.
+
+## Personal ChatGPT account
+
+The default signed build includes experimental [ChatGPT sign-in on iPhone](../docs/ios-account.md). Tap **Continue with ChatGPT**, select your saved connection or register one in Safari, then unlock your local journal. Tap **Voice chat with ChatGPT**, select a model and review your question. Choose **Send once** to share only the current text. **Allow for this conversation** shares the current and subsequent questions with up to three prior exchanges for context, for up to 10 minutes or 20 questions in total. Leaving the conversation or backgrounding Pulse clears this permission. Usage can consume your ChatGPT allowance or credits.
+
+The app keeps registration details in device-only Keychain storage and session credentials in memory. Signing out requests revocation. Forgetting registrations can make an earlier journal inaccessible. Optional quick unlock checks your public IP using ipify when unlocking, on return and about once a minute while active. Other people who can unlock this device on the same network may be able to open a trusted journal. To build without ChatGPT integration and IP checks, add `PULSE_FEATURES=""` to the build command.
 
 ## Check what your iPhone supports
 
@@ -83,7 +89,7 @@ Try “Open Telegram,” “Open Messages,” “Open YouTube,” “Open YouTub
 - Check the exact recipient or domain before opening a link. The app allows one phone or mail recipient, ordinary HTTPS addresses and specific search, map, translation, Telegram and X routes. iOS chooses the external app or browser. A link can expose its query to the destination.
 - Use test photos and local media. Try cancelling capture and exporting a PNG frame to Files. Capture and sharing depend on device support. The app uses a private temporary file when saving a frame and clears it after export, cancellation or lock, with cleanup on the next launch after interruption.
 
-The built-in web interface is served from the app bundle, without a network listener. The native app and Safari use separate storage. App switching hides the interface, but an active screen can still be recorded. This prototype has no independent security audit or remote session revocation.
+The web interface is served from the app bundle. During ChatGPT sign-in only, a temporary listener bound to 127.0.0.1 receives the browser callback. The native app and Safari use separate storage. App switching hides the interface, but an active screen can still be recorded. This prototype has no independent security audit. Revoking ChatGPT access does not remotely lock another device’s journal.
 
 ## Device checks and dictation bridge
 

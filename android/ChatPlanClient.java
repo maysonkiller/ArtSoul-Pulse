@@ -16,6 +16,7 @@ import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 import javax.net.ssl.HttpsURLConnection;
 import static app.artsoul.pulse.preview.ChatPlanProtocol.*;
@@ -96,7 +97,7 @@ final class ChatPlanClient implements AutoCloseable {
         String identity = identity(string(tokens, "id_token"), json(JWKS, null, null), grant.client,
             attempt.nonce, host, System.currentTimeMillis() / 1000);
         require(savedClient == null || identity.equals(savedSubject));
-        return new Session(grant.client, identity, tokens, null, elapsed);
+        return new Session(grant.client, identity, tokens, host, attempt.nonce, elapsed);
     }
 
     private static String line(InputStream in, long deadline) throws IOException {
@@ -167,20 +168,31 @@ final class ChatPlanClient implements AutoCloseable {
     }
 
     Session refresh(Session session) throws Exception {
-        require(!cancelled && session.latest() == session && permitted(session.scope));
+        require(!cancelled);
         // Once sent, a rotating grant must finish before the next queued operation.
         // Cancelling the user turn still closes its catalog and response connections.
         // A timeout may leave us with an already-invalid old refresh token.
-        session.uncertainRotation = true;
+        session.beginRotation();
         try (ChatPlanClient rotation = new ChatPlanClient(elapsed)) {
-            JSONObject tokens = rotation.json(TOKEN, form("grant_type", "refresh_token", "client_id", session.client,
-                "refresh_token", session.refresh, "resource", RESOURCE), null);
-            return session.rotate(tokens);
+            JSONObject tokens;
+            try {
+                tokens = rotation.json(TOKEN, form("grant_type", "refresh_token", "client_id", session.client,
+                    "refresh_token", session.refresh, "resource", RESOURCE), null);
+            } catch (IOException unavailable) {
+                // A later user action may retry renewal after a transport or service failure.
+                // This token set cannot send prompts, and no prompt is automatically replayed.
+                if (!(unavailable instanceof HttpFailure) || !((HttpFailure) unavailable).terminalRefresh)
+                    session.deferRefresh();
+                throw unavailable;
+            }
+            JSONObject keys = tokens.has("id_token") ? rotation.json(JWKS, null, null) : null;
+            return session.rotate(tokens, keys, System.currentTimeMillis() / 1000);
         }
     }
 
     void revoke(Session session) throws Exception {
         session = session.latest();
+        session.markRevoked();
         for (int attempt = 0; ; attempt++) {
             try {
                 JSONObject metadata = json(DISCOVERY, null, null);
@@ -201,13 +213,21 @@ final class ChatPlanClient implements AutoCloseable {
     }
 
     Map<String,String> models(Session session) throws Exception {
-        require(permitted(session.scope));
+        require(session.usable() && !session.needsRefresh());
         return catalog(json(MODELS, null, session.access));
     }
 
     String answer(Session session, String model, String text) throws Exception {
-        require(permitted(session.scope) && !session.needsRefresh());
-        return exchange(RESPONSES, request(model, text), session.access, true);
+        return answer(session, model, text, null, null, () -> true);
+    }
+
+    String answer(Session session, String model, String text, ChatPlanConversation consent,
+                  String conversationId, BooleanSupplier foreground) throws Exception {
+        require(session.usable() && !session.needsRefresh());
+        require(consent == null || consent.model.equals(model));
+        String body = consent == null ? request(model, text) : consent.body(session, conversationId, text);
+        return exchange(RESPONSES, body, session.access, true, () -> foreground.getAsBoolean()
+            && session.usable() && !session.needsRefresh() && (consent == null || consent.active()));
     }
 
     private JSONObject json(String url, String post, String token) throws Exception {
@@ -247,7 +267,11 @@ final class ChatPlanClient implements AutoCloseable {
     }
 
     private String exchange(String url, String post, String token, boolean stream) throws Exception {
-        require(!cancelled);
+        return exchange(url, post, token, stream, () -> true);
+    }
+
+    private String exchange(String url, String post, String token, boolean stream, BooleanSupplier approved) throws Exception {
+        require(!cancelled && approved.getAsBoolean());
         if (token != null) require(url.equals(RESPONSES) || url.equals(MODELS));
         HttpsURLConnection http = (HttpsURLConnection) new URI(url).toURL().openConnection();
         connection = http;
@@ -267,7 +291,7 @@ final class ChatPlanClient implements AutoCloseable {
                 http.setDoOutput(true);
                 http.setFixedLengthStreamingMode(body.length);
                 try (OutputStream out = http.getOutputStream()) {
-                    require(!cancelled);
+                    require(!cancelled && approved.getAsBoolean());
                     out.write(body);
                 }
             }

@@ -58,6 +58,7 @@ public final class ChatPlanTest {
     private static void signatures() throws Exception {
         String token = jwt("RS256", claims("nonce"));
         check(identity(token, JWKS, CLIENT, "nonce", HOST, NOW).equals(digest(HOST + "\n" + CLIENT + "\nperson")));
+        reject(() -> identity(jwt("RS256", claims(null)), JWKS, CLIENT, "nonce", HOST, NOW));
         reject(() -> identity(token, JWKS, CLIENT, "wrong", HOST, NOW));
         reject(() -> identity(token, JWKS, "mismatch", "nonce", HOST, NOW));
         reject(() -> identity(token, JWKS, CLIENT, "nonce", HOST, NOW + 600));
@@ -119,14 +120,25 @@ public final class ChatPlanTest {
         reject(() -> stream(STREAM.substring(0, STREAM.indexOf("data: {\"type\":\"response.completed"))));
         reject(() -> stream("data: [DONE]\n\n"));
         reject(() -> stream("data: {\"type\":\"response.completed\"}\n\n"));
+        String exceeded = "{\"code\":\"" + USAGE_LIMIT + "\"}";
+        for (String event : Arrays.asList("{\"type\":\"response.failed\",\"response\":{\"error\":" + exceeded + "}}",
+                "{\"type\":\"error\",\"error\":" + exceeded + "}")) {
+            try {
+                stream("data: " + event + "\n\n");
+                throw new AssertionError("Usage limit ignored");
+            } catch (UsageLimit expected) { /* No partial output. */ }
+        }
     }
 
     static final class Mock extends HttpsURLConnection {
         final ByteArrayOutputStream body = new ByteArrayOutputStream();
         static String nonce, redirect, challenge;
-        static int sends, revocations;
+        static int sends, revocations, connections;
+        static Runnable beforeWrite;
+        static ByteArrayOutputStream lastBody;
+        static String signInSubject = "person", refreshIdentity, refreshScope = SCOPES;
         static int status = 200;
-        Mock(URL url) { super(url); }
+        Mock(URL url) { super(url); connections++; }
         @Override public void disconnect() {}
         @Override public void connect() {}
         @Override public boolean usingProxy() { return false; }
@@ -140,7 +152,11 @@ public final class ChatPlanTest {
             return new ByteArrayInputStream(error.getBytes(StandardCharsets.UTF_8));
         }
         @Override public String getContentType() { return "text/event-stream"; }
-        @Override public OutputStream getOutputStream() { return body; }
+        @Override public OutputStream getOutputStream() {
+            lastBody = body;
+            if (beforeWrite != null) beforeWrite.run();
+            return body;
+        }
         @Override public InputStream getInputStream() throws IOException {
             try { return new ByteArrayInputStream(result().getBytes(StandardCharsets.UTF_8)); }
             catch (Exception e) { throw new IOException(e); }
@@ -159,9 +175,11 @@ public final class ChatPlanTest {
                         check(redirect.equals(params.get("redirect_uri")));
                         check(challenge.equals(digest(params.get("code_verifier"))));
                     } else check("first".equals(params.get("refresh_token")));
-                    return new JSONObject().put("id_token", jwt("RS256", claims(nonce)))
+                    String identity = renewal ? refreshIdentity : jwt("RS256", claims(nonce).put("sub", signInSubject));
+                    return new JSONObject().put("id_token", identity)
                         .put("access_token", "synthetic").put("refresh_token", renewal ? "next" : "first")
-                        .put("token_type","Bearer").put("scope", SCOPES).put("expires_in", 3600).toString();
+                        .put("token_type","Bearer").put("scope", renewal ? refreshScope : SCOPES)
+                        .put("expires_in", 3600).toString();
                 case ISSUER + "/.well-known/jwks.json": return JWKS.toString();
                 case ISSUER + "/.well-known/openid-configuration":
                     return new JSONObject().put("issuer", ISSUER).put("revocation_endpoint", ISSUER + "/fixture/revoke").toString();
@@ -193,7 +211,7 @@ public final class ChatPlanTest {
         Attempt pending = new Attempt(4141, HOST, CLIENT, false, () -> clock[0]);
         JSONObject grant = new JSONObject().put("access_token", "fixture").put("refresh_token", "rotate")
             .put("token_type","Bearer").put("scope", SCOPES).put("expires_in", 3600);
-        Session session = new Session(CLIENT, "digest", grant, null, () -> clock[0]);
+        Session session = new Session(CLIENT, "digest", grant, HOST, pending.nonce, () -> clock[0]);
         check(!session.needsRefresh() && !pending.expired());
         clock[0] += 3_600_000L;
         check(session.needsRefresh() && pending.expired());
@@ -218,6 +236,84 @@ public final class ChatPlanTest {
             client.authorize(HOST, null, null, false, null, true, browser);
             throw new AssertionError("Expected a registration retry");
         } catch (ChatPlanClient.RegistrationRetry retry) { return retry; }
+    }
+
+    private static void blocked(ChatPlanClient client, Session old) throws Exception {
+        int before = Mock.connections;
+        check(!old.usable());
+        reject(() -> client.models(old));
+        reject(() -> client.answer(old, "test", "hello"));
+        reject(() -> client.refresh(old));
+        check(before == Mock.connections);
+    }
+
+    private static void isolation(ChatPlanClient client, ChatPlanClient.Browser browser, Session previous)
+            throws Exception {
+        Session again = client.authorize(HOST, CLIENT, previous.subject, false, null, true, browser);
+        check(again.usable() && !again.sessionId.equals(previous.sessionId));
+        check(UUID.fromString(again.sessionId).version() == 4);
+        String profile = previous.profileId("salt");
+        check(profile.matches("[A-Za-z0-9_-]{43}") && profile.equals(again.profileId("salt")));
+        check(!profile.equals(again.profileId("different")));
+        reject(() -> again.profileId(""));
+        int connections = Mock.connections;
+        try (ChatPlanConversation chat = new ChatPlanConversation(again, "chat", "test", System::currentTimeMillis)) {
+            reject(() -> client.answer(again, "other", "hello", chat, "chat", () -> true));
+            reject(() -> client.answer(again, "test", "hello", chat, "other", () -> true));
+            reject(() -> client.answer(again, "test", "hello", chat, "chat", () -> false));
+            check(Mock.connections == connections);
+            Mock.beforeWrite = chat::close;
+            reject(() -> client.answer(again, "test", "hello", chat, "chat", () -> true));
+            check(Mock.connections == connections + 1 && Mock.lastBody.size() == 0);
+            Mock.beforeWrite = null;
+        }
+        Mock.status = 503;
+        reject(() -> client.refresh(again));
+        check(!again.usable() && again.canRetryRefresh() && again.needsRefresh());
+        reject(() -> client.answer(again, "test", "hello"));
+        Mock.status = 200;
+        Mock.refreshIdentity = jwt("RS256", claims(null));
+        Session refreshed = client.refresh(again);
+        check(refreshed.usable() && refreshed.sessionId.equals(again.sessionId));
+        blocked(client, again);
+
+        Mock.signInSubject = "another";
+        reject(() -> client.authorize(HOST, CLIENT, previous.subject, false, null, true, browser));
+        Session other = client.authorize(HOST, null, null, false, null, true, browser);
+        check(!profile.equals(other.profileId("salt")));
+        Mock.signInSubject = "person";
+        String valid = jwt("RS256", claims(null));
+        int signature = valid.lastIndexOf('.') + 1;
+        String damaged = valid.substring(0, signature) + (valid.charAt(signature) == 'A' ? "B" : "A")
+            + valid.substring(signature + 1);
+        for (String invalid : Arrays.asList(
+                jwt("RS256", claims(null).put("sub", "another")),
+                jwt("RS256", claims(null).put("aud", "different")),
+                jwt("RS256", claims(null).put("iss", "https://invalid.test")),
+                jwt("RS256", claims(null).put("exp", NOW - 1)),
+                jwt("RS256", claims("different")), damaged, "")) {
+            Session current = client.authorize(HOST, CLIENT, previous.subject, false, null, true, browser);
+            Mock.refreshIdentity = invalid;
+            reject(() -> client.refresh(current));
+            check(current.latest() == current && current.uncertainRotation);
+            blocked(client, current);
+        }
+
+        // ID token and unchanged scope may both be omitted on refresh.
+        Session bound = client.authorize(HOST, CLIENT, previous.subject, false, null, true, browser);
+        Mock.refreshIdentity = null;
+        Mock.refreshScope = null;
+        Session rotated = client.refresh(bound);
+        check(rotated.usable() && rotated.scope.equals(bound.scope) && rotated.sessionId.equals(bound.sessionId));
+        Session limited = client.authorize(HOST, CLIENT, previous.subject, false, null, true, browser);
+        Mock.refreshScope = "openid resource.invoke";
+        Session denied = client.refresh(limited);
+        check(limited.latest() == denied && !denied.uncertainRotation);
+        blocked(client, limited);
+        blocked(client, denied);
+        Mock.refreshScope = SCOPES;
+        check(Mock.sends == 1);
+        System.out.println("PASS fresh login IDs, verified refresh identity, stale sessions and reduced scopes");
     }
 
     public static void main(String[] args) throws Exception {
@@ -294,7 +390,7 @@ public final class ChatPlanTest {
             }
             Session invalid = new Session(CLIENT, "digest", new JSONObject().put("access_token", "synthetic")
                 .put("refresh_token", "first").put("token_type","Bearer").put("scope", SCOPES)
-                .put("expires_in", 3600), null, System::currentTimeMillis);
+                .put("expires_in", 3600), HOST, "fixture", System::currentTimeMillis);
             try {
                 client.refresh(invalid);
                 throw new AssertionError("Expected a terminal grant error");
@@ -302,16 +398,20 @@ public final class ChatPlanTest {
                 check(grant.terminalRefresh && invalid.latest().uncertainRotation);
             }
             Mock.status = 200;
+            blocked(client, invalid);
+            Mock.refreshIdentity = jwt("RS256", claims(launches.get(1).get("nonce")));
             Session renewed = client.refresh(first);
-            check(!renewed.refresh.equals(first.refresh));
+            check(!renewed.refresh.equals(first.refresh) && renewed.sessionId.equals(first.sessionId));
             Map<String,String> models = client.models(renewed);
             check(models.size() == 1 && "Test".equals(models.get("test")) && Mock.sends == 0);
             check(client.answer(renewed, "test", "hello").equals("Hello") && Mock.sends == 1);
             // The UI can still hold the previous session when logout is queued.
             check(first.latest() == renewed && !first.latest().uncertainRotation);
-            reject(() -> client.refresh(first));
+            blocked(client, first);
             client.revoke(first);
             check(Mock.revocations == 1);
+            blocked(client, renewed);
+            isolation(client, browser, first);
         }
         System.out.println("PASS local loopback + mocked HTTPS exchange, model catalog, rotation, single response, revocation");
     }

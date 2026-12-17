@@ -159,3 +159,7 @@
   @keyframes sk-spin {from{transform:rotate(32deg)}to{transform:rotate(392deg)}}
   @keyframes sk-voice {0%,100%{transform:scaleY(.5)}50%{transform:scaleY(1.2)}}
 }
+.sk-account{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+.sk-account button{border:1px solid var(--sk-line);font-weight:550;min-height:38px;border-radius:20px;font-size:.86rem;color:#c7daf7;background:#162337;padding:6px 14px}
+#iskraAccount{color:var(--mint)}
+#iskraCopy{min-height:38px;margin:6px auto 0;font-size:.85rem}

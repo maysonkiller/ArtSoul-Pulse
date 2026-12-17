@@ -24,10 +24,10 @@ def verify(apk, connected):
     release_id = "app.artsoul.pulse.online" if connected else "app.artsoul.pulse.offline"
     assert identity in {test_id, release_id}, output
     metadata = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
-    assert "versionCode='7' versionName='0.7'" in metadata, metadata
+    assert "versionCode='8' versionName='0.8'" in metadata, metadata
     assert "launchable-activity: name='app.artsoul.pulse.preview.MainActivity'" in metadata, metadata
     if identity == release_id:
-        label = "Pulse Connected 0.7" if connected else "Pulse Offline 0.7"
+        label = "Pulse Connected 0.8" if connected else "Pulse Offline 0.8"
         assert f"application-label:'{label}'" in metadata, metadata
     expected = base | ({"android.permission.INTERNET"} if connected else set())
     assert set(re.findall(r"uses-permission: name='([^']+)'", output)) == expected, output

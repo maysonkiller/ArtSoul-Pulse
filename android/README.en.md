@@ -1,11 +1,19 @@
-# ArtSoul Pulse 0.7 for Android
+# ArtSoul Pulse 0.8 for Android
 
 These test builds require Android 11 or later, a current Android System WebView and a device screen lock. Check the APK checksum and use fictional test data first.
 
-- **Pulse Offline 0.7** (`app.artsoul.pulse.offline`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
-- **Pulse Connected 0.7** (`app.artsoul.pulse.online`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
+- **Pulse Offline 0.8** (`app.artsoul.pulse.offline`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
+- **Pulse Connected 0.8** (`app.artsoul.pulse.online`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
 
 To update 0.6, install the same variant with the same signing certificate over the existing installation. Keep the app installed during the update. Version 0.5 uses different IDs. Its journal and preferences stay in that separate installation until you uninstall it.
+
+## Your account in Pulse Connected
+
+Choose **Continue with ChatGPT** and sign in to your account on OpenAI’s site in the system browser. When returning, select the same registration. If you forget connections and receive a different registration, you may lose access to the previous local journal.
+
+Review the model and message. By default, you confirm each request. **For this conversation** lets Pulse send follow-ups, including transcribed speech, and up to three recent questions and replies to OpenAI. This lasts up to 10 minutes or 20 questions, including the first one. Tap **Stop** or leave the app to end access. Each request can use your plan allowance or credits. See [sign-in and storage details](../chatgpt-plan/README.md).
+
+**Trust this device** enables quick unlock for up to 30 days when the public IP matches. Pulse checks with ipify at unlock, when you return and every minute while active. The service sees your public address. The request excludes your name, account, passphrase and PIN. An address change or failed check requires your passphrase and PIN. Many people can share one public IP. Leave this option off on a shared device.
 
 ## Device check
 

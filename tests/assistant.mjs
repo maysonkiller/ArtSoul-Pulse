@@ -3,6 +3,7 @@ import {test} from 'node:test'
 import {createStandby,controlFor,quick} from '../www/controls.js'
 import {pickLocale,validName,wakeMatch} from '../www/locale.js'
 import {createPlanModel} from '../www/plan.js'
+const sessionId=crypto.randomUUID()
 
 test('locale priority, fallback, custom name and full word matching',()=>{
  assert.equal(pickLocale(['ru_RU','en-US']),'ru-RU')
@@ -56,8 +57,8 @@ test('ChatGPT plan: one prompt per consent, isolate IDs, no commands from answer
  const host=new EventTarget()
  const requests=[]
  let cancelled=0
- host.PulseChatPlan={status:()=>JSON.stringify({signedIn:true}),send:(id,text,lang)=>requests.push({id,text,lang}),cancel:()=>cancelled++}
- const send=detail=>host.dispatchEvent(new CustomEvent('pulse-plan',{detail}))
+ host.PulseChatPlan={status:()=>JSON.stringify({signedIn:true,sessionId}),send:(id,text,lang)=>requests.push({id,text,lang}),cancelTurn:()=>cancelled++}
+ const send=detail=>host.dispatchEvent(new CustomEvent('pulse-plan',{detail:{...detail,sessionId}}))
  const plan=createPlanModel(host)
  const current=plan.prompt('Give me a short story')
  const id=requests[0].id
@@ -120,9 +121,9 @@ test('plain spoken stop immediately ends a foreground session',async()=>{
 })
 test('an aborted request while busy fails immediately and long responses are text, not instructions',async()=>{
  const host=new EventTarget()
- host.PulseChatPlan={status:()=>JSON.stringify({signedIn:true}),send(id,text){
+ host.PulseChatPlan={status:()=>JSON.stringify({signedIn:true,sessionId}),send(id,text){
   const detail=text==='busy'?{id,state:'sending',cancelled:true}:{id,text:'A riverbank at dawn. '.repeat(900)}
-  host.dispatchEvent(new CustomEvent('pulse-plan',{detail}))
+  host.dispatchEvent(new CustomEvent('pulse-plan',{detail:{...detail,sessionId}}))
  }}
  const plan=createPlanModel(host)
  await assert.rejects(plan.prompt('busy'),/отменён/)

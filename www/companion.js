@@ -320,7 +320,7 @@ const states = isEN ? {
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 export function mountCompanion(root, {back, notify, execute, listen, speak, stopVoice, quick, startStandby, connectChat, chatModel,
-  canListen = () => true, canAutoListen = canListen, openVoiceSetup, localSpeech}) {
+  canListen = () => true, canAutoListen = canListen, openVoiceSetup, localSpeech, copy, sameAccount = () => true}) {
   const assistant = assistantName()
   const persona = t(
     'Ты ' + assistant + ', голосовой помощник Pulse. Отвечай только по-русски кратко, простыми предложениями без разметки. Ты можешь только беседовать. У тебя нет доступа к приложениям, вебу или данным телефона. Не утверждай, что выполнила действия. Не запрашивай секреты.',
@@ -342,6 +342,10 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       <button id="iskraClear" aria-label="${clearText}" title="${clearText}" disabled>
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></svg>
       </button>
+    </div>
+    <div class="sk-account">
+      <button id="iskraAccount" hidden></button>
+      <button id="iskraUsage" hidden>${t('Лимиты ChatGPT','ChatGPT usage')}</button>
     </div>
     <div id="iskraInfo" hidden>
       <p>${t('В базовом режиме я отвечаю по готовым сценариям. Знаю время, помню ваше имя в этой беседе и помогаю с командами Pulse.', 'Basic mode uses preset replies. I can tell the time, remember your name during this chat and help with Pulse commands.')}</p>
@@ -375,6 +379,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     <div id="iskraLog" role="log" aria-live="polite" tabindex="0" hidden></div>
     <div id="iskraExamples">${prompts.map(title => '<button>' + title + '</button>').join('')}</div>
     <p id="iskraVoiceNote" role="status" hidden></p>
+    <button id="iskraCopy" class="quiet" hidden>${t('Скопировать ответ','Copy answer')}</button>
     <form id="iskraAsk">
       <input id="iskraText" autocomplete="off" enterkeyhint="send" maxlength="12000" aria-describedby="iskraVoiceNote" placeholder="${t('Ваше сообщение…', 'Type a message…')}" aria-label="${t('Сообщение', 'Message')}">
       <button id="iskraSend" aria-label="${t('Отправить','Send')}">${icon('up')}</button>
@@ -406,6 +411,10 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   function viaChat() { return !!model && model === chatModel }
   function mode() {
     const loading = phase === 'loading'
+    get('Account').hidden = !connectChat
+    get('Account').textContent = viaChat() ? t('На телефоне','Use local mode') : t('Мой ChatGPT','My ChatGPT')
+    get('Usage').hidden = !viaChat() || !model.usage
+    get('Copy').hidden = !copy || !narration || !lastAnswer || phase !== 'idle'
     const ready = availability === 'available', install = availability === 'downloadable'
     const available = ready || install || nativeModel
     get('Mode').querySelector('span').textContent = viaChat() ? t('ChatGPT · тариф', 'ChatGPT · plan')
@@ -457,6 +466,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     get('Standby').hidden = view.dataset.standby !== 'true'
     get('Standby').disabled = !idle
     get('VoiceSetup').hidden = !window.PulseLocalSpeech || !openVoiceSetup
+    get('VoiceSetup').lastChild.textContent = handsFree ? t('Настроить голос','Voice setup') : t('Подключить диалог','Enable voice chat')
     get('VoiceSetup').disabled = !idle
     view.dataset.options = String(!get('VoiceSetup').hidden || !get('Standby').hidden)
     get('Clear').disabled = !log.childElementCount && !model && !input.value
@@ -489,8 +499,9 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     input.scrollIntoView?.({block:'center'})
   }
 
-  function stop() {
+  function stop(endConsent = true) {
     revision++
+    if (endConsent !== false && viaChat()) model.endConversation?.()
     if(live)localSpeech?.endDialog()
     live = false
     const interruptedFile = phase === 'thinking' && fileModel && controller
@@ -501,7 +512,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     if (phase !== 'idle') stopVoice()
     state('idle')
   }
-  const current = id => !closed && id === revision
+  const current = id => !closed && id === revision && sameAccount() && (!viaChat() || !model.current || model.current())
   function unload() {
     const old = model
     model = null
@@ -617,7 +628,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       review.append(label)
       review.insertAdjacentHTML('beforeend', icon('arrow'))
       review.onclick = () => {
-        if (closed || !review.isConnected || review.disabled) return
+        if (!current(revision) || !review.isConnected || review.disabled) return
         stop()
         review.disabled = true
         if (task.alarm) {
@@ -641,7 +652,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   }
 
   async function answer(text, spoken, id, userInput = true) {
-    if (!text.trim()) return stop()
+    if (!current(id) || !text.trim()) return stop()
     let turn
     try {
       turn = chat(text, {useModel:!!model, previousAnswer:lastAnswer, quick:userInput ? quick : undefined})
@@ -699,6 +710,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       }
     }
     if (turn.end || turn.task) {
+      if (viaChat()) model.endConversation?.()
       if(live)localSpeech?.endDialog()
       live = false
     }
@@ -708,7 +720,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     try { guard(turn.answer) } catch { turn.silent = true }
     message(turn.answer, false, turn.task, turn.silent)
     if (!turn.silent) narration = turn.task?.alarm?.heading || turn.answer
-    if (!spoken || turn.silent) return stop()
+    if (!spoken || turn.silent) return stop(!!turn.silent)
     return readAloud(turn.answer, id)
   }
 
@@ -724,7 +736,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
         : t('Звук не запустился. Проверьте громкость и нажмите «Проверить звук».', 'Sound didn’t start. Check the volume and tap Test sound.'))
       return
     }
-    if (!live || !canAutoListen()) return stop()
+    if (!live || !canAutoListen()) return stop(false)
     // Avoid feeding the end of the synthesised response into recognition.
     await pause(300)
     if (current(id)) hear(id)
@@ -761,8 +773,8 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     return answer(text, true, id)
   }
   function start(continuous) {
-    if (closed || document.hidden) return
-    stop()
+    if (!current(revision) || document.hidden) return
+    stop(false)
     panel(false)
     if (!canListen()) return keyboardInput()
     voiceNote()
@@ -772,8 +784,8 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     hear(revision)
   }
   function send(text, userInput = true) {
-    if (closed || !text.trim()) return
-    stop()
+    if (!current(revision) || !text.trim()) return
+    stop(false)
     panel(false)
     const spoken = userInput && keyboardReply
     voiceNote()
@@ -783,6 +795,20 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   }
 
   get('Back').onclick = () => { cleanup(); back() }
+  get('Account').onclick = () => {
+    if (!current(revision)) return
+    if (viaChat()) return clear()
+    get('Chat').click()
+  }
+  get('Usage').onclick = () => {
+    if (!current(revision) || !viaChat()) return
+    stop()
+    model.usage?.()
+  }
+  get('Copy').onclick = () => {
+    if (!current(revision) || !narration || !lastAnswer) return
+    try { guard(lastAnswer); copy?.(lastAnswer) } catch (error) { notify(error.message) }
+  }
   get('Clear').onclick = () => {
     stop()
     const question = viaChat() ? t('Очистить текст в Pulse и отключить модель для этой беседы? История в ChatGPT останется.', 'Clear the text in Pulse and switch to basic mode? This won’t change your ChatGPT history.')
@@ -835,7 +861,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   get('Stop').onclick = stop
   get('Cut').onclick = () => start(live)
   get('Orb').onclick = () => ['loading','listening'].includes(phase) ? stop() : start(live)
-  input.onfocus = () => { stop(); panel(false) }
+  input.onfocus = () => { stop(false); panel(false) }
   input.oninput = () => {
     if (phase !== 'idle') stop()
     get('Clear').disabled = !input.value && !model && !log.childElementCount

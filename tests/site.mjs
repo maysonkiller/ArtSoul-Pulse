@@ -12,9 +12,11 @@ const MIN = 60_000
 const JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=='
 const sample = {kind: 'note', value: 'Синтетический текст для проверки'}
 const wrongCode = code => (code.startsWith('0') ? '1' : '0') + code.slice(1)
+const frames = result => result.content.filter(item => item.type === 'image').map(item => item.data)
 
 function setup(t) {
   const DB = makeDB()
+  const env = {DB, TRUSTED_INGRESS:true}
   t.after(() => DB.close())
   let now = Date.UTC(2026, 11, 17)
   t.mock.method(Date, 'now', () => now)
@@ -27,7 +29,7 @@ function setup(t) {
     return worker.fetch(new Request(ORIGIN + path, {
       method: data === undefined ? 'GET' : 'POST',
       headers, body: JSON.stringify(data)
-    }), { DB, TRUSTED_INGRESS:true })
+    }), env)
   }
   async function rpc(method, params = {}, user = OWNER) {
     const id = 'test-' + ++nextId
@@ -54,15 +56,15 @@ function setup(t) {
     assert.equal(reply.status, 200)
     return reply.body
   }
-  async function share(user = OWNER) {
-    const result = await api('share-image', user, {jpeg: JPEG})
+  async function share(user = OWNER, jpeg = JPEG) {
+    const result = await api('share-image', user, {jpeg})
     assert.equal(result.status, 200)
     assert.match(result.body.code, /^[A-F0-9]{8}$/)
     assert.equal(result.body.expires, now + 10 * MIN)
     return result.body.code
   }
   return {
-    DB, api, rpc, call, fetch, inbox, share, advance: ms => { now += ms },
+    DB, env, api, rpc, call, fetch, inbox, share, advance: ms => { now += ms },
     prepare: (task, user) => call('pulse_prepare', task, user),
     resolve: (id, status, user) => api('resolve', user, {id, status}),
     view: (code, user) => call('pulse_view_image', {code}, user)
@@ -114,6 +116,67 @@ test('identity required, no authority from arguments, no untrusted cross-origin 
   }
   assert.deepEqual(await inbox(), {items:[], mediaUntil:0})
   assert.deepEqual(await inbox(OTHER), {items:[], mediaUntil:0})
+})
+
+test('a claimed user header grants no access unless trusted ingress is explicitly enabled', async t => {
+  const {env, api, call, prepare, resolve, inbox, share, view} = setup(t)
+  await prepare(sample)
+  const code = await share()
+  const before = await inbox()
+  const id = before.items[0].id
+  for (const flag of [undefined, false, 'true', 1]) {
+    if (flag === undefined) delete env.TRUSTED_INGRESS
+    else env.TRUSTED_INGRESS = flag
+    assert.equal((await api('inbox')).status, 401)
+    assert.equal((await resolve(id,'dismissed')).status, 401)
+    assert.equal((await api('remove-image', OWNER, {})).status, 401)
+    assert.equal((await api('share-image', OWNER, {jpeg: JPEG})).status, 401)
+    assert.equal((await prepare({kind:'note',value:'blocked'})).isError, true)
+    assert.equal((await call('pulse_status', {})).isError, true)
+    const blocked = await view(code)
+    assert.equal(blocked.isError, true)
+    assert.deepEqual(frames(blocked), [])
+  }
+  env.TRUSTED_INGRESS = true
+  assert.deepEqual(await inbox(), before)
+  assert.deepEqual(frames(await view(code)), [JPEG])
+})
+
+test('two active owners can neither read nor resolve each other’s tasks, even with a known ID', async t => {
+  const {prepare, resolve, api, call, inbox} = setup(t)
+  const users = [OWNER, OTHER]
+  const notes = [sample, {kind:'note',value:'Вторая тестовая запись'}]
+  const states = ['received','dismissed']
+  const tasks = await Promise.all(users.map(async (user, i) => {
+    await prepare(notes[i], user)
+    const {items} = await inbox(user)
+    assert.deepEqual(items.map(item => item.value), [notes[i].value])
+    return items[0]
+  }))
+  async function checkStatus(i, status) {
+    const {id, kind, created} = tasks[i]
+    const response = await call('pulse_status', {}, users[i])
+    assert.deepEqual(JSON.parse(response.content[0].text).items, [{id, kind, created, status}])
+  }
+  for (const [i, user] of users.entries()) {
+    const {id} = tasks[1-i]
+    for (const status of states) {
+      const missing = await resolve('missing-id', status, user)
+      assert.equal(missing.status, 409)
+      assert.deepEqual(await resolve(id, status, user), missing)
+    }
+    assert.equal((await api('resolve', user, {id,status:'received',owner:users[1-i]})).status, 400)
+    assert.equal((await call('pulse_status', {owner:users[1-i]}, user)).isError, true)
+  }
+  for (const [i, user] of users.entries()) {
+    assert.deepEqual((await inbox(user)).items, [tasks[i]])
+    await checkStatus(i, 'pending')
+    assert.equal((await resolve(tasks[i].id, states[i], user)).status, 200)
+  }
+  for (const [i, user] of users.entries()) {
+    assert.deepEqual((await inbox(user)).items, [])
+    await checkStatus(i, states[i])
+  }
 })
 
 test('MCP rejects unsupported tools, private or malformed arguments and automatic approvals without mutation', async t => {
@@ -246,6 +309,35 @@ test('image expiry, replacement, owner cancellation and attempt limit', async t 
   assert.equal(await DB.prepare('SELECT * FROM pulse_media WHERE owner=?').bind(OWNER).first(), null)
   assert.equal((await view(code)).isError, true)
   assert.ok(!(await view(neighbour, OTHER)).isError)
+})
+
+test('a matching one-time code on two accounts reveals only the signed-in owner’s frame', async t => {
+  const {DB, api, inbox, view, share, advance} = setup(t)
+  // Force a code collision. Change only a JFIF density byte in the second test frame.
+  t.mock.method(crypto, 'randomUUID', () => 'abcdef12-0000-4000-8000-000000000000')
+  const frame = Buffer.from(JPEG, 'base64')
+  frame[15] = 2
+  const second = frame.toString('base64')
+  assert.notEqual(second, JPEG)
+  const code = await share()
+  const before = await inbox()
+  advance(MIN)
+  assert.equal(await share(OTHER, second), code)
+  assert.deepEqual(await inbox(), before)
+  assert.equal((await inbox(OTHER)).mediaUntil, before.mediaUntil + MIN)
+  const {results} = await DB.prepare('SELECT DISTINCT digest FROM pulse_media').all()
+  assert.equal(results.length, 2)
+  assert.equal((await api('remove-image', OTHER, {owner:OWNER})).status, 400)
+  assert.deepEqual(frames(await view(code, OTHER)), [second])
+  for (let i=0; i<5; i++) {
+    const replay = await view(code, OTHER)
+    assert.equal(replay.isError, true)
+    assert.deepEqual(frames(replay), [])
+  }
+  assert.equal((await inbox(OTHER)).mediaUntil, 0)
+  assert.deepEqual(await inbox(), before)
+  assert.deepEqual(frames(await view(code)), [JPEG])
+  assert.equal((await view(code)).isError, true)
 })
 
 test('invalid images and malformed image-view arguments cannot disclose or replace a stored frame', async t => {

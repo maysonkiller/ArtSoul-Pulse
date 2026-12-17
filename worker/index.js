@@ -52,8 +52,8 @@ async function rpc(req,db,user){
    return json({jsonrpc:'2.0',id:null,error:{code:-32600,message:'Invalid Request'}},400)
  const {id,method,params}=body
  const reply=result=>json({jsonrpc:'2.0',id,result})
- if(method==='server/discover')return reply({supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:{name:'ArtSoul Pulse',version:'0.7.0'}})
- if(method==='initialize')return reply({protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25','2026-07-28'].includes(params?.protocolVersion)?params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'ArtSoul Pulse',version:'0.7.0'}})
+ if(method==='server/discover')return reply({supportedVersions:['2026-07-28'],capabilities:{tools:{}},serverInfo:{name:'ArtSoul Pulse',version:'0.8.0'}})
+ if(method==='initialize')return reply({protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25','2026-07-28'].includes(params?.protocolVersion)?params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'ArtSoul Pulse',version:'0.8.0'}})
  if(method==='notifications/initialized')return new Response(null,{status:202})
  if(method==='ping')return reply({})
  if(method==='tools/list')return reply({tools})

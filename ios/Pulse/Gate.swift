@@ -14,9 +14,38 @@ final class Gate: UIViewController {
     private let alarmStore = pulseAlarmStore()
     private var alarmReview: PulseAlarmRequest?
     private var afterAlarmPrompt: (() -> Void)?
+#if PULSE_CONNECTED
+    private let chat = ChatBridge()
+    private var networkCheck: Task<Void, Never>?
+    private var pendingNetworkCheck: String?
+
+    private func checkNetwork() {
+        guard ready, active, let browser = web, browser.url == Assets.entry,
+              networkCheck == nil, let id = pendingNetworkCheck else { return }
+        pendingNetworkCheck = nil
+        networkCheck = Task { [weak self, weak browser] in
+            let ip = (try? await ChatService.publicAddress()) ?? ""
+            guard !Task.isCancelled, let self else { return }
+            self.networkCheck = nil
+            guard let browser, self.web === browser else { return }
+            self.send("pulse-network", value: ["id": id, "ip": ip])
+        }
+    }
+
+    private func cancelNetworkCheck() {
+        networkCheck?.cancel()
+        networkCheck = nil
+        pendingNetworkCheck = nil
+    }
+#endif
     private var handlers: [String] {
-        ["pickPhone", "pulseListen", "pulseStopListening", "pulseLaunch"] + CapabilityRequest.allCases.map(\.rawValue) +
+        let local = ["pickPhone", "pulseListen", "pulseStopListening", "pulseLaunch"] + CapabilityRequest.allCases.map(\.rawValue) +
             (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms"])
+#if PULSE_CONNECTED
+        return local + ["pulsePlan"]
+#else
+        return local
+#endif
     }
     private let speech = VoiceInput()
     private var voiceTurn: VoiceTurn?
@@ -101,11 +130,19 @@ final class Gate: UIViewController {
     }
 
     func resignActive() {
+#if PULSE_CONNECTED
+        cancelNetworkCheck()
+        chat.pause()
+#endif
         voiceCommandUntil = nil
         speech.resignActive()
     }
 
     func becameActive() {
+#if PULSE_CONNECTED
+        chat.resume()
+        checkNetwork()
+#endif
         speech.becameActive()
         let resumeAlarm = afterAlarmPrompt
         afterAlarmPrompt = nil
@@ -115,6 +152,10 @@ final class Gate: UIViewController {
     }
 
     func lock(_ message: String = String(localized: "Verify your identity on this device.")) {
+#if PULSE_CONNECTED
+        cancelNetworkCheck()
+        chat.detach()
+#endif
         context?.invalidate()
         context = nil
         ready = false
@@ -137,10 +178,8 @@ final class Gate: UIViewController {
         button.isEnabled = true
     }
 
-    private func showApp() {
-        let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(Assets(), forURLScheme: Assets.scheme)
-        for name in handlers { config.userContentController.add(self, name: name) }
+    private func installScripts(_ controller: WKUserContentController) {
+        controller.removeAllUserScripts()
         // Only a two-value enum reaches JS. Leave navigator.language untouched.
         let language = PulseLanguage.current.rawValue
         let script = """
@@ -150,9 +189,19 @@ final class Gate: UIViewController {
             PulseIOSAlarmKit: { value: \(alarmStore != nil) }
         });
         """
-        config.userContentController.addUserScript(WKUserScript(
+        controller.addUserScript(WKUserScript(
             source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true
         ))
+#if PULSE_CONNECTED
+        controller.addUserScript(chat.pageScript)
+#endif
+    }
+
+    private func showApp() {
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(Assets(), forURLScheme: Assets.scheme)
+        for name in handlers { config.userContentController.add(self, name: name) }
+        installScripts(config.userContentController)
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
@@ -263,6 +312,13 @@ extension Gate: WKNavigationDelegate {
             }
             self.ready = true
             browser.isHidden = false
+#if PULSE_CONNECTED
+            self.chat.attach(to: self) { [weak self, weak browser] state in
+                guard let self, let browser, self.web === browser else { return }
+                self.send("pulse-plan", value: state)
+            }
+            self.checkNetwork()
+#endif
             self.deliverSuggestion()
         }
     }
@@ -295,6 +351,11 @@ extension Gate: WKNavigationDelegate {
         if url == Assets.entry, action.targetFrame?.isMainFrame == true {
             // A language change may reload the same URL. Stop the old turn first.
             guard alarmReview == nil else { decisionHandler(.cancel); return }
+#if PULSE_CONNECTED
+            cancelNetworkCheck()
+            chat.detach()
+            if ready { installScripts(browser.configuration.userContentController) }
+#endif
             cancelVoice()
             ready = false
             browser.isHidden = true
@@ -331,8 +392,53 @@ extension Gate: WKNavigationDelegate {
 
 extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard ready, message.frameInfo.isMainFrame, let browser = web,
+        guard message.frameInfo.isMainFrame, let browser = web,
               message.webView === browser, browser.url == Assets.entry else { return }
+#if PULSE_CONNECTED
+        if message.name == "pulsePlan" {
+            guard let body = message.body as? [String: Any],
+                  let action = body["action"] as? String else { return }
+            if action == "checkNetwork" {
+                guard let id = body["id"] as? String, UUID(uuidString: id) != nil else { return }
+                guard networkCheck == nil, pendingNetworkCheck == nil else {
+                    send("pulse-network", value: ["id": id, "ip": ""])
+                    return
+                }
+                // A trusted journal can request its check during module startup.
+                // Do no network work until the local page and the scene are active.
+                pendingNetworkCheck = id
+                checkNetwork()
+                return
+            }
+            guard ready, active else { return }
+            if ["cancel", "cancelTurn", "endConversation"].contains(action) {
+                chat.receive(body)
+                return
+            }
+            guard presentedViewController == nil, confirm == nil, alarmReview == nil else { return }
+            if action == "send" {
+                // A dictated question can arrive after the initial tap. Native consent
+                // still gates transmission, including each new conversation.
+                cancelVoice()
+                chat.receive(body)
+                return
+            }
+            guard ["signIn", "signOut", "forget", "usage"].contains(action) else { return }
+            browser.evaluateJavaScript("navigator.userActivation?.isActive === true",
+                                       in: nil, in: .defaultClient) { [weak self, weak browser] result in
+                guard case .success(let allowed) = result, allowed as? Bool == true,
+                      let self, let browser, self.web === browser, self.ready, self.active,
+                      browser.url == Assets.entry, self.presentedViewController == nil,
+                      self.confirm == nil, self.alarmReview == nil else { return }
+                self.cancelVoice()
+                if action == "usage" {
+                    self.leavePulse(for: URL(string: "https://chatgpt.com/settings/usage")!)
+                } else { self.chat.receive(body) }
+            }
+            return
+        }
+#endif
+        guard ready else { return }
         if message.name == "pulseLaunch" {
             if let target = PulseLaunch(body: message.body) { launch(target, from: browser) }
             return

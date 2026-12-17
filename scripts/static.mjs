@@ -17,7 +17,7 @@ const publicFiles = [
   'alarm.css', 'alarm.js', 'app.js', 'app.webmanifest', 'companion.css', 'companion.js',
   'controls.js', 'core.js', 'device.css', 'device.js', 'icon-192.png', 'icon-512.png', 'index.html',
   'locale.js', 'mark.svg', 'media.css', 'media.js', 'phrases.js', 'plan.js',
-  'style.css','local-listen.js','mic-test.js','workspace.js','launcher.js', 'ui.js', 'vault.js', 'voice.js'
+  'style.css','local-listen.js','mic-test.js','workspace.js','launcher.js', 'ui.js', 'vault.js','network.js','netwatch.js', 'voice.js'
 ]
 async function source(base, name) {
   const file = new URL(name, base)
@@ -28,7 +28,7 @@ async function source(base, name) {
 function staticHtml(template, speech) {
   const policy = [
     "default-src 'self'", "script-src 'self'", "style-src 'self'", "worker-src 'self'",
-    "manifest-src 'self'", "connect-src 'none'", "img-src 'self' blob: data:", "media-src 'self' blob: data:",
+    "manifest-src 'self'", speech?"connect-src https://api64.ipify.org":"connect-src 'none'", "img-src 'self' blob: data:", "media-src 'self' blob: data:",
     "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-src 'none'"
   ].join('; ')
   const head = [
@@ -51,7 +51,7 @@ async function serviceWorker(files) {
   const worker = await source(pwa, 'sw.js')
   const hashes = Object.fromEntries([...files].map(([name, bytes]) => [name, sha256(bytes)]))
   const config = 'const hashes = ' + JSON.stringify(hashes) + '\n' +
-    'const routes = ' + JSON.stringify(['install','listen','workspace', ...Object.keys(routes)]) + '\n'
+    'const routes = ' + JSON.stringify(['install','listen','workspace','chat','account','protect','settings', ...Object.keys(routes)]) + '\n'
   return marker + `const version = '${sha256(config + worker)}'\n` + config + worker
 }
 
