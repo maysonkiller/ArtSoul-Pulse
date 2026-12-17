@@ -116,7 +116,28 @@ function opened(profile,record,key,items,trust,tagger){
    note.value===value&&note.created===created&&
    (await read(name))?.revision===stored.revision&&record.revision===stored.revision
  }
- return {items,save,verifyNote,trustId:trust?.id,check:trustCheck(profile,trust,tagger)}
+ // This bearer key never goes into a link, a chat message or a journal item.
+ // Independently encrypted to avoid lost journal edits when two tabs first link.
+ async function deviceKey(create=false,active=()=>true){
+  const id='pulse-device-v1:'+name,additionalData=utf8.encode(id)
+  let entry=await read(id)
+  if(!entry&&create&&active()){
+   const iv=random(12),secret=random(32)
+   let cipher
+   try{cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData},key,secret)}
+   finally{secret.fill(0)}
+   await change(id,(store,prior,tx)=>{
+    if(!active())tx.abort()
+    else if(!prior)store.put({iv,cipher},id)
+   })
+   entry=await read(id)
+  }
+  if(!entry||!active())return ''
+  const bytes=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:entry.iv,additionalData},key,entry.cipher))
+  try{return active()&&bytes.length===32?Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join(''):''}
+  finally{bytes.fill(0)}
+ }
+ return {items,save,verifyNote,deviceKey,trustId:trust?.id,check:trustCheck(profile,trust,tagger)}
 }
 export async function resume(profile,tagger){
  const name=slot(profile)

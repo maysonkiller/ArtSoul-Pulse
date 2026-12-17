@@ -36,6 +36,21 @@ final class BundleTests: XCTestCase {
             });
             const core = await import(new URL('./core.js', document.baseURI).href);
             if (core.validate('camera', '').kind !== 'camera') throw Error('Core camera proposal failed');
+            const { appLinks } = await import(new URL('./app-link.js', document.baseURI).href);
+            const { mountLauncher } = await import(new URL('./launcher.js', document.baseURI).href);
+            const root = document.createElement('section');
+            for (const kind of ['music','apple','youtube','telegram','sms']) {
+              const task = {kind, value:''};
+              const links = appLinks(task, 'ios');
+              if (!links.primary || links.primary.startsWith('https:')) throw Error('App link missing for ' + kind);
+              const cleanup = mountLauncher(root, task, {native:true});
+              if (!root.querySelector('button#launch-go')) throw Error('Native launch action missing for ' + kind);
+              const web = root.querySelector('#launch-web');
+              if (kind === 'sms' ? web !== null : !web || web.target !== '_blank' || web.href !== links.web) {
+                throw Error('Expected separate website choice for ' + kind);
+              }
+              cleanup();
+            }
             const companion = await import(new URL('./companion.js', document.baseURI).href);
             const alarm = await import(new URL('./alarm.js', document.baseURI).href);
             const dialogue = companion.createDialogue();

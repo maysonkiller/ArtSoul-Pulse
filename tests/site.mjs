@@ -95,10 +95,10 @@ test('MCP discovery, negotiation, notification, ping, tool schemas and unknown m
   assert.equal(await notification.text(), '')
   assert.deepEqual((await rpc('ping')).result, {})
   const {tools} = (await rpc('tools/list')).result
-  assert.deepEqual(tools.map(o=>o.name).sort(), ['pulse_prepare','pulse_status','pulse_view_image'])
+  assert.deepEqual(tools.map(o=>o.name).sort(), ['pulse_devices','pulse_prepare','pulse_status','pulse_view_image'])
   for (const tool of tools) {
     assert.equal(tool.inputSchema.additionalProperties, false)
-    assert.equal(tool.annotations.readOnlyHint, tool.name === 'pulse_status')
+    assert.equal(tool.annotations.readOnlyHint, ['pulse_status','pulse_devices'].includes(tool.name))
   }
   assert.equal((await rpc('missing')).error.code, -32601)
 })
@@ -196,7 +196,11 @@ test('MCP rejects unsupported tools, private or malformed arguments and automati
 })
 
 test('all supported proposals round-trip as data, owner-scoped inbox and latest 10 statuses only', async t => {
-  const {prepare, inbox, call, advance} = setup(t)
+  const {prepare, call, advance,fetch} = setup(t)
+  const headers={'x-pulse':'1','x-pulse-device':'a'.repeat(64)}
+  const inbox=async(user=OWNER)=> (await fetch('/api/inbox',user,undefined,headers)).json()
+  const linked=await (await fetch('/api/link',OWNER,{type:'iphone',name:'Test'},headers)).json()
+  assert.ok(linked.current)
   const values = {
     alarm:'07:30',
     x:'Пробный пост', call:'+1 (202) 555-0123', contact:'Саша', note:sample.value, web:'https://example.org',
@@ -217,7 +221,8 @@ test('all supported proposals round-trip as data, owner-scoped inbox and latest 
   assert.equal(new Set(items.map(o=>o.id)).size, items.length)
   assert.deepEqual((await inbox(OTHER)).items, [])
   const status = JSON.parse((await call('pulse_status', {})).content[0].text)
-  assert.deepEqual(status.items, items.slice(0,10).map(({id,kind,created})=>({id,kind,created,status:'pending'})))
+  assert.ok(status.items.every(item=>item.target.id===linked.current))
+  assert.deepEqual(status.items.map(({target,...rest})=>rest), items.slice(0,10).map(({id,kind,created})=>({id,kind,created,status:'pending'})))
   const otherStatus = JSON.parse((await call('pulse_status', {}, OTHER)).content[0].text)
   assert.deepEqual(otherStatus.items, [])
 })

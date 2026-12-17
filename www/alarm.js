@@ -600,12 +600,17 @@ const shortcutReturns = new WeakMap()
 const shortcutKey = 'pulse-alarm-shortcut-ready'
 
 export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.randomUUID(),
-    linked,offer,openInstalled,openShortcut=url=>window.location.assign(url)}) {
+    linked,received,offer,openInstalled,openShortcut=url=>window.location.assign(url)}) {
   const bridge = window.PulseAndroid
   const android = typeof bridge?.setAlarm === 'function'
   const native = window.webkit?.messageHandlers
   const kit = !android && window.PulseIOSAlarmKit===true && !!native?.pulseSetAlarm?.postMessage
   const safari = !kit && !android && isAppleWeb()
+  const androidWeb = !android && !kit && !safari &&
+    (/Android/i.test(window.navigator.userAgent) || window.navigator.userAgentData?.platform==='Android')
+  // Only the iOS app can answer a signed ticket. On Android we hand off a
+  // time-only preview to the APK, which holds the Clock intent permission.
+  const signed = safari && typeof linked==='function'
   const panel = document.createElement('section')
   panel.className = 'sleep'
   panel.innerHTML = `
@@ -640,9 +645,10 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     <p id="sleep-note" class="fine"></p>
     <p id="sleep-error" class="warning" role="alert" hidden></p>
     <p id="alarm-state" class="fine" role="status" hidden></p>
-    ${linked?'<button type="button" class="primary" id="alarm-linked">'+t('Открыть Pulse и сообщить результат','Open Pulse and report back')+'</button><p class="fine">'+t('Требуется установленный Pulse 0.10 на iOS 26+. Можно уточнить время голосом до перехода. После подтверждения в приложении подпись и время вернутся сюда.','Requires Pulse 0.10 on iOS 26+. Adjust the time before switching apps. After confirmation the signed time returns here.')+'</p>':''}
-    <button type="button" class="secondary" id="alarm-installed"  hidden>${t('Открыть в установленном Pulse','Open in the installed Pulse app')}</button>
-    <button type="button" class="primary" id="alarm-set" hidden></button>
+    ${signed?'<button type="button" class="primary" id="alarm-linked">'+t('Открыть будильник в Pulse на iPhone','Open alarm in Pulse on iPhone')+'</button><p class="fine">'+t('Нужны приложение Pulse 0.10 и iOS 26+. После подтверждения Pulse проверит время в системе и вернёт подписанный результат.','Requires the Pulse 0.10 app and iOS 26+. After you confirm, Pulse will check the system schedule and return a signed result.')+'</p>':''}
+    <button type="button" class="${safari||androidWeb?'primary':'secondary'}" id="alarm-installed" hidden>${t('Открыть будильник в приложении Pulse','Open alarm in the Pulse app')}</button>
+    ${safari?'<h2 id="alarm-clock-label">'+t('«Часы» через «Команды»','Clock via Shortcuts')+'</h2>':''}
+    <button type="button" class="${safari?'secondary':'primary'}" id="alarm-set" hidden></button>
     <p class="fine" id="alarm-help"></p>
     <div id="shortcut-options" hidden>
       <button type="button" class="secondary" id="shortcut-ready" aria-describedby="alarm-help">${t('Команда уже создана · Запустить','I already have the shortcut · Run')}<span id="shortcut-target"></span></button>
@@ -671,15 +677,20 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   const get = id => panel.querySelector('#' + id)
   const field = get('alarm-time'), day = get('alarm-day'), submit = get('alarm-set')
   const installed=get('alarm-installed')
-  const canTransfer=typeof openInstalled==='function'&&!kit&&!android
+  const canTransfer=typeof openInstalled==='function'&&!kit&&!android&&!signed&&(!linked||androidWeb)
   const calendar=get('alarm-calendar'), calendarRow=get('alarm-calendar-row')
   const note = get('sleep-note'), warning = get('sleep-error'), display = get('sleep-time'), date = get('sleep-date')
   const status=get('alarm-state'), list=get('alarm-list')
   const offsets=panel.querySelectorAll('[data-hours]')
   get('alarm-back').onclick = back
   submit.hidden = !(kit||android||safari)
-  list.hidden = !kit || !native?.pulseShowAlarms?.postMessage
-  list.onclick = () => native.pulseShowAlarms.postMessage(null)
+  list.hidden = android ? typeof bridge.showAlarms!=='function' : !kit || !native?.pulseShowAlarms?.postMessage
+  if(android)list.textContent=t('Открыть «Часы»','Open Clock')
+  list.onclick = () => {
+    if(closed||list.hidden||list.disabled)return
+    try{android?bridge.showAlarms():native.pulseShowAlarms.postMessage(null)}
+    catch{notify(t('Откройте будильники вручную.','Open your alarms manually.'))}
+  }
   const choices=get('shortcut-options'), setup=get('shortcut-setup')
   const ready=get('shortcut-ready'), reset=get('shortcut-reset'), copy=get('siri-copy')
   const phrase=get('siri-command'), copied=get('siri-copy-state')
@@ -690,6 +701,8 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     ? t('После подтверждения iOS создаст будильник Pulse на указанную дату. Управлять им можно в «Будильниках Pulse».','Confirm to set a one-time iOS alarm for this date. Manage it under Pulse alarms.')
     : android
     ? t('Скажите «Передай в Часы» или нажмите кнопку. После подтверждения Android может сразу включить будильник. Проверьте дату, звук и включение в «Часах».', 'Say “Send to Clock” or tap the button. Android may turn the alarm on as soon as you confirm. Check the date, sound and alarm switch in Clock.')
+    : androidWeb
+    ? t('В установленном Pulse нажмите «Передать в Часы» и проверьте будильник в приложении «Часы». Если Pulse не установлен, задайте время в «Часах» вручную.','In the installed Pulse app, tap “Send to Clock” and check your alarm in Clock. Without the Pulse app, set the time manually in Clock.')
     : safari
     ? ''
     : t('Здесь доступен только расчёт. Установите будильник в «Часах» телефона.', 'This preview only shows how much time you have. Set the alarm in the Clock app on your phone.')
@@ -770,9 +783,10 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       copied.hidden=false
     }
   }
-  function runShortcut(markReady){
+  async function runShortcut(markReady){
     tick()
     if(closed||!plan||submit.disabled||(!configured&&!markReady))return
+    if(received&&!accepted&&!(await acceptDelivery()))return
     const link=shortcutFor(plan.target)
     if(!link)return
     if(markReady){
@@ -783,6 +797,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     handoff=+plan.target
     shortcutReturns.set(window,{at:handoff,zone,setup:false})
     submit.disabled=ready.disabled=true
+    if(linkButton)linkButton.disabled=true
     report(checkClock)
     try{openShortcut(link)}
     catch{report(t('Не удалось открыть «Команды». Проверьте имя Pulse Alarm и настройте команду заново.','Could not open Shortcuts. Check the Pulse Alarm name and reset setup.'))}
@@ -791,11 +806,37 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     panel.classList.add('return-alarm')
     help.textContent=t('Проверьте адрес в окне iOS. На первом подключении запомните код сверки.','Check the site address in the iOS prompt. Remember the first connection code.')
   }
-  const linkButton=linked?get('alarm-linked'):null
-  let linking=false
+  const linkButton=get('alarm-linked')
+  let linking=false,accepted=false
+  // An addressed Clock handoff must first be claimed by this installation.
+  // If a network round trip consumed the user gesture, keep the same draft
+  // ready for one synchronous tap. No handoff counts as a verified alarm.
+  async function acceptDelivery(){
+    if(linking||closed||!plan)return false
+    const at=+plan.target
+    linking=true
+    busy(true)
+    report(t('Проверяю получателя…','Checking the destination…'))
+    try{
+      if(await received()===false)throw Error()
+      accepted=true
+    }catch{
+      if(!closed)report(t('Не удалось принять запрос. Проверьте привязку и соединение.','Unable to receive the request. Check your device link and connection.'))
+      return false
+    }finally{
+      linking=false
+      if(!closed){busy(false);tick()}
+    }
+    if(closed||!plan||+plan.target!==at||!panel.isConnected||document.hidden)return false
+    if(window.navigator.userActivation?.isActive===false){
+      report(t('Запрос принят. Для перехода в приложение нажмите кнопку ещё раз.','Request received. Tap again to switch to the app.'))
+      return false
+    }
+    return true
+  }
   if(linkButton)linkButton.onclick=async()=>{
     tick()
-    if(closed||!plan||plan.repeated||linking)return
+    if(closed||!plan||plan.repeated||linking||linkButton.disabled)return
     const at=+plan.target
     linking=true
     linkButton.disabled=true
@@ -808,7 +849,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     }
   }
   function busy(value){
-    for(const input of [field,day,calendar,list,...offsets])input.disabled=value||!!offer&&input!==list
+    for(const input of [field,day,calendar,list,installed,...offsets])input.disabled=value||!!offer&&input!==list
     submit.disabled=value
   }
   function problem(message) {
@@ -835,7 +876,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   function actions(now) {
     const at=+plan.target
     const saved=confirmed.has(at)
-    if(linkButton)linkButton.disabled=linking||!!plan.repeated
+    if(linkButton)linkButton.disabled=linking||!!plan.repeated||handoff===at
     let reason=''
     if(kit) {
       submit.textContent=saved?t('Будильник установлен','Alarm scheduled'):t('Установить в iOS','Set iOS alarm')
@@ -862,7 +903,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     if(note.textContent!==message)note.textContent=message
     note.hidden=!message
     submit.disabled=!!(reason||(saved&&!offer)||linking||pending||handoff===at)
-    installed.hidden=!!linked||!transfer(now)
+    installed.hidden=!transfer(now)
     if(safari)ready.disabled=submit.disabled
   }
   function transfer(now){
@@ -871,11 +912,14 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     if(days!==0&&days!==1)return null
     return {day:days===0?'today':'tomorrow',time:plan.time}
   }
-  installed.onclick=()=>{
+  installed.onclick=async()=>{
+    if(closed||installed.hidden||installed.disabled||linking)return
     tick()
+    if(!plan||!transfer(new Date()))return
+    if(received&&!accepted&&!(await acceptDelivery()))return
     const payload=transfer(new Date())
-    if(!payload)return
-    report(t('Проверьте дату и подтвердите установку в приложении Pulse. Браузер не видит результат.','Check the date and confirm in Pulse. The browser cannot verify the result.'))
+    if(!payload||!panel.isConnected)return
+    report(t('Проверьте дату и подтвердите установку в приложении Pulse. Браузер не видит результат. Если переход заблокирован, нажмите кнопку ещё раз.','Check the date and confirm in Pulse. The browser cannot verify the result. If the browser blocked the switch, tap again.'))
     try{openInstalled(payload)}catch{
       report(t('Не удалось открыть приложение. Проверьте будильник вручную.','Could not open the app. Check your alarm manually.'))
     }
@@ -976,6 +1020,10 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   function review(){
     tick()
     if(!plan)return warning.textContent
+    if((androidWeb&&!installed.hidden)||(linkButton&&!linkButton.disabled)){
+      const button=linkButton||installed
+      return t('Для перехода нажмите «','To continue, tap “')+button.textContent+t('».','”.')
+    }
     if(submit.disabled)return note.textContent||status.textContent
     if(kit){
       observer?.invalidate()

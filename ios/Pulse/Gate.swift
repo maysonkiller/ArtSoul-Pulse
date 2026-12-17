@@ -1,6 +1,7 @@
 import Contacts
 import ContactsUI
 import LocalAuthentication
+import SafariServices
 import UIKit
 import WebKit
 
@@ -302,7 +303,7 @@ final class Gate: UIViewController {
         let dictated = voiceCommandUntil.map { ContinuousClock.Instant.now < $0 } ?? false
         voiceCommandUntil = nil
         if dictated {
-            leavePulse(for: target.url, fallback: target.fallback)
+            leavePulse(for: target.url, website: target.website)
             return
         }
         // Use WebKit's isolated world so page scripts cannot replace this check.
@@ -315,20 +316,37 @@ final class Gate: UIViewController {
                 self.send("pulse-launch", value: ["kind": target.rawValue, "status": "blocked"])
                 return
             }
-            self.leavePulse(for: target.url, fallback: target.fallback)
+            self.leavePulse(for: target.url, website: target.website)
         }
     }
 
-    private func leavePulse(for url: URL, fallback: URL? = nil, alarmReturn: Bool = false) {
+    // Display web content outside the privileged WebKit view. A regular
+    // UIApplication.open(httpsURL) might open the app again instead.
+    private func showWebsite(_ url: URL) {
+        guard active, url.scheme == "https" else { return }
         lock()
-        UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+        present(SFSafariViewController(url: url), animated: true)
+    }
+
+    private func leavePulse(for url: URL, website: URL? = nil, alarmReturn: Bool = false) {
+        // A search may go only to its associated app. Empty launch commands
+        // have a fixed app scheme with no data. Never follow a web fallback.
+        let appOnly = website != nil && url.scheme == "https"
+        lock()
+        UIApplication.shared.open(url, options: appOnly ? [.universalLinksOnly: true] : [:]) { [weak self] opened in
             guard !opened, let self, self.web == nil, self.context == nil else { return }
             if alarmReturn {
                 self.status.text = String(localized: "The alarm was saved. To retry reporting, open the same task in your browser.")
-            } else if let fallback, self.active {
-                self.leavePulse(for: fallback)
             } else {
                 self.status.text = String(localized: "iOS could not open this link. Check that the app is available.")
+                guard let website, self.active, self.presentedViewController == nil else { return }
+                let prompt = UIAlertController(title: self.status.text, message: website.host, preferredStyle: .alert)
+                prompt.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+                prompt.addAction(UIAlertAction(title: String(localized: "Open website"), style: .default) { [weak self] _ in
+                    guard let self, self.web == nil, self.context == nil else { return }
+                    self.showWebsite(website)
+                })
+                self.present(prompt, animated: true)
             }
         }
     }
@@ -411,18 +429,27 @@ extension Gate: WKNavigationDelegate {
         decisionHandler(.cancel)
 
         guard let link = Handoff(url) else { return }
-        if let target = link.homeScreen {
-            launch(target, from: browser)
+        let home = link.websiteButton
+        if home != nil, action.targetFrame == nil {
+            showWebsite(link.url)
             return
         }
 
         // Recipients, queries and all other sites still need native approval.
         let prompt = UIAlertController(title: link.title, message: link.recipient, preferredStyle: .alert)
         prompt.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        prompt.addAction(UIAlertAction(title: String(localized: "Open"), style: .default) { [weak self, weak browser] _ in
+        let offersWebsite = home != nil || link.playerSearch
+        let openLabel = offersWebsite ? String(localized: "Open app") : String(localized: "Open")
+        prompt.addAction(UIAlertAction(title: openLabel, style: .default) { [weak self, weak browser] _ in
             guard let self, let browser, self.web === browser, self.ready, self.active else { return }
-            self.leavePulse(for: link.url)
+            self.leavePulse(for: home?.url ?? link.url, website: offersWebsite ? link.url : nil)
         })
+        if offersWebsite {
+            prompt.addAction(UIAlertAction(title: String(localized: "Open website"), style: .default) { [weak self, weak browser] _ in
+                guard let self, let browser, self.web === browser, self.ready else { return }
+                self.showWebsite(link.url)
+            })
+        }
         present(prompt, animated: true)
     }
 }

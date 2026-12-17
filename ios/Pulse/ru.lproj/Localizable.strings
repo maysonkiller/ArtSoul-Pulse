@@ -10,6 +10,8 @@
 "Could not load the app interface." = "Не удалось открыть интерфейс приложения.";
 "Cancel" = "Отмена";
 "Open" = "Открыть";
+"Open app" = "Открыть приложение";
+"Open website" = "Открыть сайт";
 "Continue" = "Продолжить";
 "iOS could not open this link. Check that the app is available." = "iOS не смогла открыть ссылку. Проверьте доступность приложения.";
 "Open this number in Phone?" = "Открыть номер для звонка?";

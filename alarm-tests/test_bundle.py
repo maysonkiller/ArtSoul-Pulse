@@ -14,13 +14,16 @@ MOCK = """
 window.shared = "Будильник на 07:10";
 window.utterances = [];
 window.intents = [];
+window.launchable = true;
 window.dictation = "Разбуди меня в семь утра";
 window.bg = {available:true, active:false, until:0, reason:'idle'};
 window.PulseAndroid = {
   deviceLocale(){ return navigator.language; },
   setLanguage(value){ window.nativeLanguage=value; },
   media(command){ intents.push(['media',command]); return true; },
-  openMusic(kind,query){ intents.push(['search',kind,query]); },
+  launchKnown(kind){ intents.push(['launch',kind]); return window.launchable; },
+  launchSearch(kind,query){ intents.push(['search',kind,query]); return window.launchable; },
+  openMusic(kind,query){ intents.push(['legacy-search',kind,query]); },
   openApp(label){ intents.push(['app',label]); },
   backgroundState(){ return JSON.stringify(window.bg); },
   startBackground(name,minutes){
@@ -95,10 +98,11 @@ def run(path, www):
                 assert page.input_value("#alarm-time") == "07:00"
                 assert page.text_content("#sleep-time") == "06:30:00"
                 assert 'На сон' in page.evaluate('utterances.at(-1)')
-                assert page.evaluate('intents') == []
+                # The explicit request opens the native review exactly once.
+                # Android only hands it to Clock after a separate confirmation.
+                assert page.evaluate('intents') == [[7,0,"2026-03-29T05:00:00.000Z"]]
                 page.clock.fast_forward(5100)
                 assert page.text_content('#sleep-time') == '06:29:55'
-                page.click('#alarm-set')
                 assert page.evaluate('intents') == [[7,0,"2026-03-29T05:00:00.000Z"]]
                 page.evaluate('window.dictation="На семь тридцать утра"')
                 page.click('#say')
@@ -149,7 +153,11 @@ def run(path, www):
                 page.click('#alarm-back')
                 page.wait_for_selector('#command')
             page.close()
-        page = browser.new_page(viewport={"width":360,"height":740}, is_mobile=True, locale="en-GB")
+        page = browser.new_page(viewport={"width":360,"height":740}, is_mobile=True, locale="en-GB",
+                                user_agent="Mozilla/5.0 (Linux; Android 15; wv) AppleWebKit/537.36 Mobile Safari/537.36",
+                                timezone_id="Europe/Warsaw")
+        page.clock.install(time="2026-03-28T22:29:00Z")
+        page.clock.pause_at("2026-03-28T22:30:00Z")
         page.route("**/*", reply)
         page.set_default_timeout(4000)
         page.on("pageerror", lambda err: errors.append(str(err)))
@@ -171,6 +179,7 @@ def run(path, www):
         assert page.evaluate("window.nativeLanguage") == "en"
         page.click("#speak")
         assert page.input_value("#alarm-time") == "07:00"
+        assert page.evaluate("intents.splice(0)") == [[7,0,"2026-03-29T05:00:00.000Z"]]
         page.click("#alarm-back")
         page.click("#tab-shield")
         assert page.is_visible("#planPanel") == connected
@@ -186,9 +195,47 @@ def run(path, www):
         page.evaluate('window.dictation="Jarvis, next track"')
         page.click("#speak")
         assert page.evaluate("intents.at(-1)") == ["media","next"]
-        page.evaluate('window.dictation="Open app Gallery"')
+        # "Gallery" is a built-in photo picker command, so choose a label
+        # outside the built-in actions to exercise the exact app lookup.
+        page.evaluate('window.dictation="Open app Calculator"')
         page.click("#speak")
-        assert page.evaluate("intents.at(-1)") == ["app","Gallery"]
+        assert page.evaluate("intents.at(-1)") == ["app","Calculator"]
+        # A missing native app must leave the page in Pulse until the user
+        # explicitly chooses the separate website link. Also test a manual retry.
+        page.evaluate("window.launchable=false; intents.length=0")
+        for app, kind in [("YouTube Music","music"), ("YouTube","youtube"), ("Apple Music","apple"),
+                          ("Telegram","telegram"), ("Messages","sms")]:
+            page.evaluate("command => window.dictation=command", "Open " + app)
+            page.click("#speak")
+            assert page.evaluate("intents.splice(0)") == [["launch",kind]]
+            assert page.is_visible("#launch-web") == (kind != "sms")
+            if kind == "music":
+                assert "Could not open" in page.text_content("#launch-info")
+                page.evaluate("window.launchable=true")
+            page.click("#launch-go")
+            assert page.evaluate("intents.splice(0)") == [["launch",kind]]
+            assert page.url == ORIGIN + "/index.html"
+            page.click("#back")
+        for app, kind in [("YouTube Music","music"), ("YouTube","youtube"), ("Apple Music","apple")]:
+            page.evaluate("command => window.dictation=command", "Find jazz on " + app)
+            page.click("#speak")
+            assert page.evaluate("intents.splice(0)") == [["search",kind,"jazz"]]
+            assert page.url == ORIGIN + "/index.html"
+        page.fill("#command","Open Telegram @example")
+        page.click("#go")
+        page.click("#prepare")
+        page.click("#allow")
+        assert page.evaluate("intents") == []
+        assert page.get_attribute("#open-web","href") == "https://t.me/example"
+        page.evaluate("window.launchable=false")
+        page.click("#open")
+        assert page.evaluate("intents.splice(0)") == [["search","telegram","example"]]
+        assert page.is_visible("#open-web")
+        page.evaluate("window.launchable=true")
+        page.click("#open")
+        assert page.evaluate("intents.splice(0)") == [["search","telegram","example"]]
+        assert page.url == ORIGIN + "/index.html"
+        page.click("#back")
         page.evaluate('window.dictation="Jarvis, play song Aurora"')
         page.click("#standby")
         page.wait_for_function('intents.at(-1)[0] === "search"')

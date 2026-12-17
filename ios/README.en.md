@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.10.0 for iPhone and iPad
+# ArtSoul Pulse 0.11.0 for iPhone and iPad
 
 [Русская инструкция](README.md)
 
@@ -96,12 +96,13 @@ iOS handles Siri activation. Pulse has no background listener. All three actions
 
 ## What to check on a device
 
-Try “Open Telegram,” “Open Messages,” “Open YouTube,” “Open YouTube Music” or “Open Apple Music.” Pulse opens the app or its website without providing a recipient or message. If iOS cannot open Telegram, Pulse tries its web version. Pulse locks before leaving the app. It cannot read chats or send messages.
+Try “Open Telegram,” “Open Messages,” “Open YouTube,” “Open YouTube Music” or “Open Apple Music.” Pulse locks and requests the installed app without sending a recipient or message. Each app must support its launch link. Test with the app installed and removed. Where a website is available, Pulse offers it as a separate choice. Cancelling must leave the website closed. Pulse cannot read chats or send messages.
 
 - Try all three Siri actions after a cold launch, while locked, and with Pulse open. Check that the input stays editable and the companion waits for an explicit microphone action.
 - Deny each permission, cancel a turn, interrupt with a call and background the app. Check that returning does not restart the microphone. Try the opposite language inside Pulse and confirm that the next dictation follows it. Dictate a personal command with a different first iOS language, then confirm ordinary dictation still follows the app setting.
 - Select a contact with two numbers. Only the chosen number should reach Pulse. Cancel the call and leave a message or email draft without sending.
-- Check the exact recipient or domain before opening a link. The app allows one phone or mail recipient, ordinary HTTPS addresses and specific search, map, translation, Telegram and X routes. iOS chooses the external app or browser. A link can expose its query to the destination.
+- For a YouTube, YouTube Music or Apple Music search, review the query and select the app or the website. Choosing the app sends the search only through a [verified universal link](https://developer.apple.com/documentation/uikit/uiapplication/openexternalurloptionskey/universallinksonly). The explicit website action uses [Safari Services](https://developer.apple.com/documentation/safariservices/sfsafariviewcontroller). Check playback in the player.
+- Check the exact recipient or domain before opening a link. The app allows one phone or mail recipient, ordinary HTTPS addresses and specific search, map, translation, Telegram and X routes. iOS chooses the external app or browser for other links. A link can expose its query to the destination.
 - Use test photos and local media. Try cancelling capture and exporting a PNG frame to Files. Capture and sharing depend on device support. The app uses a private temporary file when saving a frame and clears it after export, cancellation or lock, with cleanup on the next launch after interruption.
 
 The web interface is served from the app bundle. During ChatGPT sign-in only, a temporary listener bound to 127.0.0.1 receives the browser callback. The native app and Safari use separate storage. App switching hides the interface, but an active screen can still be recorded. This prototype has no independent security audit. Revoking ChatGPT access does not remotely lock another device’s journal.

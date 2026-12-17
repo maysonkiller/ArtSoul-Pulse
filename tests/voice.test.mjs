@@ -97,10 +97,10 @@ function webSpeech(userAgent='') {
   return {host,turns,voice:createVoice(host)}
 }
 
-test('Safari uses one turn per tap and displays a changing transcript until all segments are final',async()=>{
+test('Safari single dictation shows interim text but cannot authorize a second turn',async()=>{
   const {voice,turns}=webSpeech('iPhone Mobile Safari')
   assert.equal(voice.canListen(),true)
-  assert.equal(voice.canAutoListen(),false)
+  assert.equal(voice.canAutoListen(),true)
   const updates=[]
   const pending=voice.listen(true,item=>updates.push(item))
   const [rec]=turns
@@ -121,7 +121,60 @@ test('Safari uses one turn per tap and displays a changing transcript until all 
   assert.equal(rec.aborted,true)
   assert.equal(rec.onstart,null)
   assert.equal(rec.onend,null)
+  await assert.rejects(voice.listen(false,undefined,'auto'),{code:'aborted'})
   assert.equal(turns.length,1)
+})
+
+test('iPhone dialogue uses the companion consent and renews after each final result and completed reply',async()=>{
+  for (const ua of ['iPhone Mobile Safari','iPhone CriOS/130.0 Mobile Safari']) {
+    const {host,voice,turns}=webSpeech(ua)
+    const before=requests
+    let reply
+    host.SpeechSynthesisUtterance=class {}
+    host.speechSynthesis={speak:utterance=>{reply=utterance}}
+    const next=()=>voice.listen(false,undefined,'auto')
+    await assert.rejects(next(),{code:'aborted'})
+    assert.equal(requests,before)
+    for (let i=0;i<8;i++){
+      const input=i ? next() : voice.listen(false,undefined,'dialog')
+      assert.equal(turns.length,i+1)
+      const rec=turns[i]
+      rec.onstart()
+      rec.onresult({results:[part('Привет '+i,true)]})
+      assert.equal(await input,'Привет '+i)
+      const output=voice.speak('Ответ '+i)
+      reply.onstart()
+      await assert.rejects(next(),{code:'aborted'})
+      assert.equal(turns.length,i+1)
+      reply.onend()
+      assert.equal(await output,true)
+    }
+    assert.equal(requests,before)
+    voice.stopVoice()
+    await assert.rejects(next(),{code:'aborted'})
+    assert.equal(turns.length,8)
+    const single=voice.listen()
+    assert.equal(requests,before+1)
+    voice.stopVoice()
+    assert.equal(await single,'')
+  }
+})
+
+test('a stopped, locked or hidden dialogue and failed playback cannot open the next microphone',async()=>{
+  for (const reason of ['stop','lock','hidden','playback']) {
+    const {voice,host,turns}=webSpeech('iPhone Safari')
+    const input=voice.listen(true,undefined,'dialog')
+    turns[0].onresult({results:[part('Привет',true)]})
+    await input
+    if(reason==='stop') voice.stopVoice()
+    if(reason==='lock') voice.reset()
+    if(reason==='hidden') host.document={hidden:true}
+    if(reason==='playback') assert.equal(await voice.speak('Привет'),false)
+    await assert.rejects(voice.listen(true,undefined,'auto'),{code:'aborted'})
+    host.document={hidden:false}
+    await assert.rejects(voice.listen(true,undefined,'auto'),{code:'aborted'})
+    assert.equal(turns.length,1)
+  }
 })
 
 test('interim or unmarked speech is never a command, even at end or after a lock',async()=>{
@@ -161,20 +214,83 @@ test('silence, rejection, a missing service or interrupted audio ends the turn w
   await assert.rejects(voice.listen(true),{code:'denied'})
 })
 
-test('a gesture may end in silence after permission. Chrome on iOS stays on keyboard dictation',async t=>{
+test('a stalled iOS Chrome turn offers Safari and keyboard dictation and allows explicit retry',async t=>{
   t.mock.timers.enable({apis:['setTimeout']})
   const {voice,turns}=webSpeech('iPhone CriOS/130.0 Mobile Safari')
-  assert.equal(voice.canAutoListen(),false)
+  assert.equal(voice.canAutoListen(),true)
   const before=requests
-  const stuck=voice.listen()
+  const stuck=voice.listen(false,undefined,'dialog')
   t.mock.timers.tick(12000)
-  await assert.rejects(stuck,{code:'timeout'})
+  await assert.rejects(stuck,{code:'timeout',message:/Открыть в Safari.*поле ввода.*клавиатуры/})
   assert.equal(turns[0].aborted,true)
-  assert.equal(voice.canListen(),false)
-  voice.reset()
-  await assert.rejects(voice.listen(),/клавиатуры/)
-  assert.equal(requests,before+1)
+  assert.equal(voice.canListen(),true)
+  assert.equal(voice.canAutoListen(),false)
+  await assert.rejects(voice.listen(false,undefined,'auto'),{code:'aborted'})
   assert.equal(turns.length,1)
+  const retry=voice.listen(false,undefined,'dialog')
+  turns[1].onresult({results:[part('Открой камеру',true)]})
+  assert.equal(await retry,'Открой камеру')
+  assert.equal(voice.canAutoListen(),true)
+  assert.equal(requests,before)
+})
+
+test('iOS speech permission and interruption failures require a new explicit gesture',async()=>{
+  for (const failure of ['not-allowed','service-not-allowed','aborted','early-end','network']) {
+    const {voice,turns}=webSpeech('iPhone Mobile Safari')
+    const next=()=>voice.listen(false,undefined,'auto')
+    const input=voice.listen(false,undefined,'dialog')
+    turns[0].onresult({results:[part('Привет',true)]})
+    await input
+    const second=next()
+    const stale=turns[1].onresult
+    if(failure==='early-end') turns[1].onend()
+    else turns[1].onerror({error:failure})
+    const code=failure.endsWith('not-allowed') ? 'denied' : failure==='network' ? 'network' : 'aborted'
+    await assert.rejects(second,error=>error.code===code&&!/Safari/.test(error.message))
+    stale({results:[part('Открой камеру',true)]})
+    assert.equal(voice.canAutoListen(),false)
+    assert.equal(voice.canListen(),true)
+    const before=requests
+    await assert.rejects(next(),{code:'aborted'})
+    assert.equal(requests,before)
+    assert.equal(turns.length,2)
+    const manual=voice.listen(false,undefined,'dialog')
+    turns[2].onresult({results:[part('Громче',true)]})
+    assert.equal(await manual,'Громче')
+    const resumed=next()
+    turns[3].onresult({results:[part('Тише',true)]})
+    assert.equal(await resumed,'Тише')
+  }
+})
+
+test('iOS embedded browsers give alternatives for a missing API and a synchronous abort',async()=>{
+  const {voice,host}=webSpeech('iPhone AppleWebKit Mobile')
+  delete host.webkitSpeechRecognition
+  await assert.rejects(voice.listen(),{code:'unavailable',message:/Открыть в Safari.*клавиатуры/})
+  host.SpeechRecognition=class {start(){throw new DOMException('Interrupted','AbortError')}}
+  await assert.rejects(voice.listen(),{code:'aborted',message:/Открыть в Safari.*клавиатуры/})
+  assert.equal(voice.canAutoListen(),false)
+})
+
+test('only clean silence on a started recognizer allows another dialogue turn',async()=>{
+  const {voice,turns}=webSpeech('iPad Safari')
+  const silent=voice.listen(true,undefined,'dialog')
+  turns[0].onaudiostart()
+  turns[0].onerror({error:'no-speech'})
+  await assert.rejects(silent,{code:'no-speech'})
+  assert.equal(voice.canAutoListen(),true)
+  const second=voice.listen(true,undefined,'auto')
+  turns[1].onstart()
+  turns[1].onresult({results:[part('Открой',false)]})
+  turns[1].onerror({error:'no-speech'})
+  await assert.rejects(second,{code:'incomplete'})
+  assert.equal(voice.canAutoListen(),false)
+  await assert.rejects(voice.listen(true,undefined,'auto'),{code:'aborted'})
+  const failed=voice.listen(true,undefined,'dialog')
+  turns[2].onerror({error:'no-speech'})
+  await assert.rejects(failed,{code:'no-speech'})
+  assert.equal(voice.canAutoListen(),false)
+  assert.equal(turns.length,3)
 })
 
 test('a pause requests a final result, then releases the microphone even if the provider hangs',async t=>{
@@ -254,12 +370,25 @@ test('local recognition is exclusive, cancellable, and cannot grant consent for 
   await assert.rejects(three,{code:'denied'})
   assert.equal(requests,before)
   assert.equal(turns.length,0)
-  enabled=false
   assert.equal(voice.canAutoListen(),false)
+  enabled=false
+  assert.equal(voice.canAutoListen(),true)
+  await assert.rejects(voice.listen(false,undefined,'auto'),{code:'aborted'})
   const four=voice.listen()
   assert.equal(requests,before+1)
   voice.stopVoice()
   assert.equal(await four,'')
+})
+
+test('switching away from local recognition in a dialogue never starts Web Speech automatically',async()=>{
+  const {host,voice,turns}=webSpeech('iPhone')
+  host.PulseLocalSpeech={enabled:()=>true,listen:async()=>'Привет'}
+  const before=requests
+  assert.equal(await voice.listen(false,undefined,'dialog'),'Привет')
+  delete host.PulseLocalSpeech
+  await assert.rejects(voice.listen(false,undefined,'auto'),{code:'aborted'})
+  assert.equal(requests,before)
+  assert.equal(turns.length,0)
 })
 
 test('WebKit voice output resumes and never leaves playback stuck if start or end events are missing',async t=>{

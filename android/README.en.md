@@ -1,11 +1,11 @@
-# ArtSoul Pulse 0.10 for Android
+# ArtSoul Pulse 0.11 for Android
 
 These test builds require Android 11 or later, a current Android System WebView and a device screen lock. Check the APK checksum and use fictional test data first.
 
-- **Pulse Offline 0.10** (`app.artsoul.pulse.offline`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
-- **Pulse Connected 0.10** (`app.artsoul.pulse.online`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
+- **Pulse Offline 0.11** (`app.artsoul.pulse.offline`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
+- **Pulse Connected 0.11** (`app.artsoul.pulse.online`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
 
-To update versions 0.6 through 0.8, install the same variant with the same signing certificate over the existing installation. Keep the app installed during the update. Version 0.5 uses different IDs. Its journal and preferences stay in that separate installation until you uninstall it.
+To update versions 0.6 through 0.10, install the same variant with the same signing certificate over the existing installation. Keep the app installed during the update. Version 0.5 uses different IDs. Its journal and preferences stay in that separate installation until you uninstall it.
 
 ## Your account in Pulse Connected
 
@@ -40,6 +40,10 @@ Say “Open Telegram”, “Open YouTube”, “Open YouTube Music” or “Open
 
 During dictation, Pulse shows the recognition stage. Speech providers may display tentative text that changes as you speak. Pulse processes only the final result as a command.
 
+Say “Find jazz on YouTube Music”. Voice searches for YouTube, YouTube Music and Apple Music send the query directly to the chosen app. If the player is missing or does not support search, Pulse reports the problem and keeps the browser closed. For a public Telegram profile, check the username and approve opening it. You can choose the website separately.
+
+To launch another installed app, give the exact visible launcher label. Check both the app name and package in the confirmation dialog. If more than one app matches, open it manually.
+
 ## Background playback controls
 
 1. On Android 12 or later, check that your device supports on-device speech recognition for the selected language. Install the language pack using your Android speech provider if needed. Choose Russian or English in Pulse, select a wake name such as “Iskra”, start music in a player and return to Pulse.
@@ -51,11 +55,9 @@ Anyone nearby can say a command. This foreground service uses only the on-device
 
 While Pulse is open, regular dictation uses the system speech service, which may process speech online. Avoid speaking secrets. Use keyboard dictation if microphone access is denied. A matching installed voice is required for spoken replies.
 
-To launch another installed app, give the exact visible launcher label. Check both the app name and package in the confirmation dialog. If more than one app matches, open it manually. After separate hands-free consent while Pulse is visible, searches may open YouTube, YouTube Music or Apple Music directly. The search terms are included in the outgoing link.
-
 ## Alarm
 
-Say “Wake me up at 7 AM” or use the alarm screen. Check the date, local time and countdown. Relative wake times round up to a whole minute. Confirm the handoff and check the alarm, sound and enabled state in Clock. Some Clock apps immediately activate an alarm after confirmation. Pulse cannot read your existing alarms or verify that the alarm will ring. Set ambiguous dates manually, including repeated hours during clock changes. Test an alarm a few minutes ahead with your screen locked before relying on it.
+Say “Wake me up at 7 AM” to open the confirmation dialog directly when Clock can accept that time. For a preview, say “Alarm for 7 AM” and then “Send to Clock”. Check the date, local time and countdown. Relative wake times round up to a whole minute. Confirm the handoff and check the alarm, sound and enabled state in Clock. Some Clock apps immediately activate an alarm after confirmation. Pulse cannot read your existing alarms or verify that the alarm will ring. Set ambiguous dates manually, including repeated hours during clock changes. Test an alarm a few minutes ahead with your screen locked before relying on it.
 
 ## Build and verification
 

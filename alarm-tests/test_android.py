@@ -24,10 +24,10 @@ def verify(apk, connected):
     release_id = "app.artsoul.pulse.online" if connected else "app.artsoul.pulse.offline"
     assert identity in {test_id, release_id}, output
     metadata = subprocess.check_output([aapt, "dump", "badging", apk], text=True)
-    assert "versionCode='10' versionName='0.10'" in metadata, metadata
+    assert "versionCode='11' versionName='0.11'" in metadata, metadata
     assert "launchable-activity: name='app.artsoul.pulse.preview.MainActivity'" in metadata, metadata
     if identity == release_id:
-        label = "Pulse Connected 0.10" if connected else "Pulse Offline 0.10"
+        label = "Pulse Connected 0.11" if connected else "Pulse Offline 0.11"
         assert f"application-label:'{label}'" in metadata, metadata
     expected = base | ({"android.permission.INTERNET"} if connected else set())
     assert set(re.findall(r"uses-permission: name='([^']+)'", output)) == expected, output
@@ -46,7 +46,7 @@ def verify(apk, connected):
         for feature in ["PulseAndroid", "createOnDeviceSpeechRecognizer", "dispatchMediaKeyEvent",
                         "startBackground", "stopBackground", "openMusic", "openApp", "deviceLocale",
                         "capabilities", "openSettings", "android.settings.APPLICATION_DETAILS_SETTINGS",
-                        "launchKnown", "org.telegram.messenger", "org.telegram.messenger.web",
+                        "launchKnown", "launchSearch", "org.telegram.messenger", "org.telegram.messenger.web",
                         "com.google.android.youtube", "com.google.android.apps.youtube.music",
                         "com.apple.android.music", "smsto:", "pulse-voice-progress",
                         "android.speech.extra.PARTIAL_RESULTS"]:

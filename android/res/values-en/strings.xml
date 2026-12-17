@@ -22,6 +22,7 @@
     <string name="open">Open</string>
     <string name="app_review">Open this app?</string>
     <string name="app_missing">Check the exact name shown in the app launcher.</string>
+    <string name="search_unavailable">Could not open search. Check that the player is installed and supports search.</string>
     <string name="app_ambiguous">Several apps have that name. Open the intended app manually.</string>
     <string name="background_title">Turn on the background microphone?</string>
     <string name="background_review">Pulse will listen on this device for up to %1$d minutes while the screen is on and the phone is unlocked. Try “%2$s, pause”. Anyone nearby can say a command. Only playback and media volume controls are available. Pulse does not save audio. Tap Stop in the notification to end the session.</string>

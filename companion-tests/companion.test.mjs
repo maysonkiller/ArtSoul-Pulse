@@ -142,7 +142,8 @@ mic.reject(Error('Нет диктовки'))
 await later()
 assert.equal(errors.pop(), 'Нет диктовки')
 assert.equal(document.activeElement, $('#iskraText'))
-tap('Orb')
+assert.equal($('#iskraRetry').hidden, false)
+tap('Retry')
 assert.equal(phase(), 'listening')
 mic.resolve('Привет')
 await later()
@@ -320,15 +321,13 @@ commands = []
 close = mountCompanion($('main'), {
   back(){}, notify(){}, execute:text => commands.push(text),
   canListen:voice.canListen, canAutoListen:voice.canAutoListen,
-  listen:status => voice.listen(false, status), stopVoice:voice.stopVoice,
+  listen:(status,mode) => voice.listen(false, status, mode), stopVoice:voice.stopVoice,
   speak(text) { spokenReplies.push(text); return Promise.resolve(allowAudio) },
   startStandby:() => assert.fail('Unexpected standby'),
   openVoiceSetup:() => { setup++ }
 })
-assert.equal($('#iskraLive').hidden, true)
-assert.equal($('#iskraStandby').hidden, true)
-tap('Live')
-tap('Standby')
+assert.equal($('#iskraLive').hidden, false)
+assert.equal($('#iskraStandby').hidden, false)
 assert.equal(attempts, 0)
 tap('Talk')
 assert.match($('#iskraState').textContent, /микрофон/)
@@ -383,6 +382,9 @@ assert.equal(document.activeElement, $('#iskraText'))
 assert.equal($('#iskraVoiceNote').hidden, false)
 assert.match($('#iskraVoiceNote').textContent, /не завершилось.*клавиатуры/)
 assert.equal($('#iskraVoiceSetup').hidden, false)
+assert.equal($('#iskraRetry').hidden, false)
+assert.equal($('#iskraLive').hidden, true)
+assert.equal($('#iskraStandby').hidden, true)
 assert.match($('#iskraTalk').textContent, /Диктовка/)
 $('#iskraText').blur()
 tap('Orb')

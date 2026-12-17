@@ -10,6 +10,8 @@
 "Could not load the app interface." = "Could not load the app interface.";
 "Cancel" = "Cancel";
 "Open" = "Open";
+"Open app" = "Open app";
+"Open website" = "Open website";
 "Continue" = "Continue";
 "iOS could not open this link. Check that the app is available." = "iOS could not open this link. Check that the app is available.";
 "Open this number in Phone?" = "Open this number in Phone?";

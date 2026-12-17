@@ -357,11 +357,19 @@ public final class MainActivity extends Activity {
         }
 
         @JavascriptInterface public boolean launchKnown(String kind) {
-            KnownLaunch app = KnownLaunch.parse(kind);
+            return launch(KnownLaunch.parse(kind), null);
+        }
+
+        @JavascriptInterface public boolean launchSearch(String kind, String query) {
+            return query != null && launch(KnownLaunch.parse(kind), query);
+        }
+
+        private boolean launch(KnownLaunch app, String query) {
             if (app == null) return false;
             try {
                 if (!mayAct()) return false;
-                Intent intent = app.resolve(getApplicationContext());
+                Intent intent = query == null ? app.resolve(getApplicationContext())
+                    : app.resolveSearch(getApplicationContext(), query);
                 if (intent == null || !mayAct()) return false;
                 // This synchronous bridge runs on a WebView thread. Use a NEW_TASK
                 // handoff from the application context without waiting on the UI.
@@ -370,8 +378,13 @@ public final class MainActivity extends Activity {
             } catch (RuntimeException unavailable) { return false; }
         }
 
+        // The foreground standby path is limited to players, never profiles.
         @JavascriptInterface public void openMusic(String kind, String query) {
-            runOnUiThread(() -> openMusicSearch(kind, query));
+            KnownLaunch app = KnownLaunch.parse(kind);
+            if (app == null || !app.player() || query == null) return;
+            if (!launch(app, query)) runOnUiThread(() -> {
+                if (mayAct()) toast(language.text(R.string.search_unavailable));
+            });
         }
 
         @JavascriptInterface public void pickPhone() {
@@ -558,23 +571,6 @@ public final class MainActivity extends Activity {
                 }).create());
         } catch (IllegalArgumentException ambiguous) { toast(language.text(R.string.app_ambiguous)); }
         catch (RuntimeException missing) { toast(language.text(R.string.app_missing)); }
-    }
-
-    // Only the foreground UI's explicit hands-free session calls this method.
-    // The background service has no app-opening or navigation capability.
-    private void openMusicSearch(String kind, String query) {
-        if (!mayAct() || query == null || query.length() > 400 ||
-                query.codePointCount(0, query.length()) > 200 ||
-                query.matches("(?s).*[\\p{Cc}\\p{Cf}\\p{Cs}].*")) return;
-        String home, search;
-        if ("music".equals(kind)) { home = "https://music.youtube.com/"; search = "search?q="; }
-        else if ("youtube".equals(kind)) { home = "https://www.youtube.com/"; search = "results?search_query="; }
-        else if ("apple".equals(kind)) { home = "https://music.apple.com/"; search = "search?term="; }
-        else return;
-        String text = query.trim();
-        Uri uri = Uri.parse(home + (text.isEmpty() ? "" : search + Uri.encode(text)));
-        try { startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)); }
-        catch (RuntimeException missing) { toast(language.text(R.string.link_failed)); }
     }
 
     private void openClock(Intent intent) {

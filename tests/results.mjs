@@ -52,7 +52,7 @@ test('status is scoped to the task, notes cannot verify alarms and unrelated res
  for(let i=0;i<14;i++){
   const id=crypto.randomUUID()
   ids.push(id)
-  await db.prepare("INSERT INTO pulse_tasks VALUES (?,?,?,'',?,?,'received')").bind(id,'first',i===0?'note':'alarm',now-14+i,now+600000).run()
+  await db.prepare("INSERT INTO pulse_tasks(id,owner,kind,payload,created,expires,status) VALUES (?,?,?,'',?,?,'received')").bind(id,'first',i===0?'note':'alarm',now-14+i,now+600000).run()
  }
  assert.equal((await status({})).items.length,10)
  const id=ids[0]

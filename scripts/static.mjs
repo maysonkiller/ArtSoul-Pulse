@@ -16,6 +16,7 @@ const appleIcon = size => `apple-touch-icon-${size}.png`
 export const publicFiles = [
   'alarm.css', 'alarm.js', 'app.js', 'app.webmanifest', 'companion.css', 'companion.js',
   'controls.js', 'core.js', 'device.css', 'device.js', 'icon-192.png', 'icon-512.png', 'index.html',
+  'linked-devices.js', 'linked-devices.css', 'receiver.js', 'receiver.css', 'linked-hub.js', 'remote-voice.js', 'app-link.js',
   'locale.js', 'mark.svg', 'media.css', 'media.js', 'phrases.js', 'plan.js',
   'style.css','local-listen.js','mic-test.js','workspace.js','launcher.js', 'ui.js', 'vault.js','note-result.js','results.js','network.js','netwatch.js','handoff.js', 'voice.js'
 ]

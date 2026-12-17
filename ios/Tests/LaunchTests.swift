@@ -6,8 +6,8 @@ import XCTest
 final class LaunchTests: XCTestCase {
     func testOnlyFixedEmptyLaunches() throws {
         let expected = [
-            "telegram": "tg://", "sms": "sms:", "youtube": "https://www.youtube.com/",
-            "music": "https://music.youtube.com/", "apple": "https://music.apple.com/"
+            "telegram": "tg://", "sms": "sms:", "youtube": "vnd.youtube://www.youtube.com/",
+            "music": "vnd.youtube.music://music.youtube.com/", "apple": "music://music.apple.com/"
         ]
         XCTAssertEqual(Set(PulseLaunch.allCases.map(\.rawValue)), Set(expected.keys))
         for (kind, url) in expected {
@@ -15,7 +15,7 @@ final class LaunchTests: XCTestCase {
             XCTAssertEqual(target, PulseLaunch(body: ["kind": kind, "value": ""]))
             XCTAssertEqual(target.url.absoluteString, url)
             XCTAssertNil(target.url.query)
-            XCTAssertEqual(target.fallback?.absoluteString, kind == "telegram" ? "https://web.telegram.org/" : nil)
+            XCTAssertNil(Handoff(target.url))
             for key in ["url", "recipient", "text", "username", "body", "auto"] {
                 XCTAssertNil(PulseLaunch(body: ["kind": kind, key: ""]))
             }
@@ -35,19 +35,38 @@ final class LaunchTests: XCTestCase {
         }
     }
 
-    func testOnlyExactHomeLinksCanUseTheShorterRoute() throws {
-        for target in [PulseLaunch.youtube, .music, .apple] {
-            XCTAssertEqual(Handoff(target.url)?.homeScreen, target)
+    func testAppAndWebsiteAreSeparateChoices() throws {
+        XCTAssertNil(PulseLaunch.sms.website)
+        let sites: [PulseLaunch: String] = [
+            .telegram: "https://web.telegram.org/", .youtube: "https://www.youtube.com/",
+            .music: "https://music.youtube.com/", .apple: "https://music.apple.com/"
+        ]
+        for (target, url) in sites {
+            XCTAssertEqual(target.website?.absoluteString, url)
+            let link = try XCTUnwrap(target.website.flatMap(Handoff.init))
+            XCTAssertEqual(link.websiteButton, target)
+            XCTAssertFalse(link.playerSearch)
         }
-        for text in ["https://www.youtube.com/results?search_query=test",
-                     "https://music.youtube.com/search?q=test", "https://music.apple.com/search?term=test",
-                     "https://www.youtube.com.example.org/", "https://www.youtube.com/other",
-                     "https://t.me/Example_News", "https://web.telegram.org/"] {
+        for text in ["https://www.youtube.com.example.org/", "https://www.youtube.com/other",
+                     "https://t.me/Example_News", "https://web.telegram.org/other", "https://www.google.com/search?q=weather%20test"] {
             let link = try XCTUnwrap(URL(string: text).flatMap(Handoff.init))
-            XCTAssertNil(link.homeScreen)
+            XCTAssertNil(link.websiteButton)
+            XCTAssertFalse(link.playerSearch)
         }
-        XCTAssertNil(Handoff(PulseLaunch.telegram.url))
-        XCTAssertNil(Handoff(PulseLaunch.sms.url))
+    }
+
+    func testSearchUsesOnlyValidatedAssociatedDomains() throws {
+        for text in ["https://www.youtube.com/results?search_query=test",
+                     "https://music.youtube.com/search?q=test", "https://music.apple.com/search?term=test"] {
+            let link = try XCTUnwrap(URL(string: text).flatMap(Handoff.init))
+            XCTAssertNil(link.websiteButton)
+            XCTAssertTrue(link.playerSearch)
+        }
+        for text in ["https://www.youtube.com.evil.example/results?search_query=test",
+                     "vnd.youtube.music://music.youtube.com/search?q=test",
+                     "https://music.apple.com/search?term=test&other=x"] {
+            XCTAssertNil(URL(string: text).flatMap(Handoff.init))
+        }
     }
 
     func testDictationProgressCarriesOnlyPhaseAndTurn() throws {

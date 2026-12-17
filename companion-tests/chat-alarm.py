@@ -65,13 +65,14 @@ with sync_playwright() as pw:
     """)
     page.goto('https://pulse.test/?open=companion')
     page.wait_for_selector('#iskraTalk')
-    assert not page.is_visible('#iskraLive')
+    assert page.is_visible('#iskraLive')
     page.click('#iskraTalk')
     page.evaluate("rec.onresult({results:[{0:{transcript:'Открой камеру'},isFinal:false}]})")
     assert page.inner_text('#iskraPartial')=='Открой камеру'
     assert not page.is_visible('#iskraLog')
     page.evaluate("rec.onend()")
     page.wait_for_selector('#iskraVoiceNote')
+    assert page.is_visible('#iskraRetry')
     assert 'клавиатуры' in page.inner_text('#iskraVoiceNote')
     assert not page.input_value('#iskraText')
     page.click('#iskraTalk')
@@ -90,19 +91,28 @@ with sync_playwright() as pw:
     # A final result can arrive well after transient browser activation expires.
     # Intercept the only HTTPS destination locally. Never invoke an OS picker.
     page.add_init_script("Object.defineProperty(navigator,'userActivation',{value:{isActive:false}})")
+    page.add_init_script("""
+      navigation.addEventListener('navigate', event => {
+        if (event.destination.url.startsWith('vnd.youtube.music:')) {
+          event.preventDefault()
+          window.appLaunch=event.destination.url
+        }
+      })
+    """)
     page.route('https://music.youtube.com/',lambda route:route.fulfill(body='Offline test',content_type='text/plain'))
     for text,selector in [
         ('Открой мне камеру', '.pm-media[data-mode=camera]'),
         ('Открой мне звук', '.pm-media[data-mode=audio]'),
         ('Открой сообщения', '#launch-go[href="sms:"]'),
-        ('Алло, Галя, открой мне YouTube Music', None)
+        ('Алло, Галя, открой мне YouTube Music', '#launch-go[href="vnd.youtube.music://music.youtube.com/"]')
     ]:
         page.goto('https://pulse.test/?open=companion')
         page.click('#iskraTalk')
         page.evaluate("text=>rec.onresult({results:[{0:{transcript:text},isFinal:true}]})",text)
-        if selector:
-            page.wait_for_selector(selector)
-        else:
+        page.wait_for_selector(selector)
+        if 'YouTube Music' in text:
+            assert page.evaluate('window.appLaunch') == 'vnd.youtube.music://music.youtube.com/'
+            page.click('#launch-web')
             page.wait_for_url('https://music.youtube.com/')
         print('PASS',text)
     page.close()

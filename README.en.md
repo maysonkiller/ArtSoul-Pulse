@@ -1,6 +1,17 @@
-# ArtSoul Pulse 0.10.0
+# ArtSoul Pulse 0.11.0
 
 A voice assistant prototype for Android, iOS and the web. [Русское руководство](README.md) · [MIT](LICENSE)
+
+## Voice and device routing in 0.11
+
+1. On the phone, use Safari or Chrome to open the **private Pulse site** under the same ChatGPT account. Open **ChatGPT → Linked devices** (`?open=devices`), unlock your journal, choose the device type and a non-personal label, then select **Link device**. The first phone becomes the default unless another destination has already been selected. Each browser has its own link. This feature requires the private queue.
+2. Choose **Go to Remote**, optionally enable auto-open, then select **Enable for 10 minutes**. Keep the tab visible and focused. Pulse auto-lock pauses while Remote is active. Switching tabs or locking the phone ends reception. Tap requests to open them manually. Auto-open applies only to new player requests less than a minute old.
+3. Enable Pulse in [Dot](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) or [ChatGPT Live](https://help.openai.com/en/articles/20001274-chatgpt-voice). On the PC say “Use ArtSoul Pulse to open YouTube Music on my iPhone and check the result.” You can also use **Send to device** or **Voice conversation** on the private Pulse site. For multiple phones, select a default or copy the exact instruction from the device list. Requests wait up to 30 minutes for the selected receiver.
+4. Pulse requests the installed YouTube, YouTube Music or Apple Music app first on iOS and Android. Support varies by system and app version. A tap may be needed. Opening the website is a separate choice. The `launch_requested` status confirms a launch request only. Playback is unknown. An addressed alarm opens its date and countdown directly when selected. On Android hand it off to the installed Pulse app and verify Clock. See below for iPhone confirmation.
+
+For multiple turns choose **Voice conversation → Start conversation** (`?open=chat`). **One phrase** captures one utterance. Basic mode handles commands and short replies. If system recognition stops, try **Voice setup → Enable voice → Hands-free chat** where Vosk is provided. Speech recognition runs on this device. Grant the site microphone permission if needed. Say “Stop” to end the session. Hiding the tab stops listening. For background AI conversations use the ChatGPT mobile app's voice settings. Account limits and plugin permissions apply.
+
+`pulse_devices` lists labels, device types, public IDs and last contact. `pulse_prepare` accepts a `target` of `default`, `phone`, `iphone`, `android`, `pc`, `tablet`, `browser` or an exact ID. The random installation key is encrypted locally. The server stores its owner-scoped hash. Unlinking cancels outstanding requests. After clearing browser storage, revoke the old entry and link again. Keep keys, passphrases and PINs out of chat. For optional local speech, configure `PULSE_SPEECH_BASE` to an HTTPS GitHub Pages directory containing the pinned `v10/speech/` release. The server fetches assets without user headers and verifies scripts. The browser verifies the models.
 
 ## Results in a conversation
 
@@ -98,4 +109,4 @@ Use Node.js 24 and npm. Run `npm ci --ignore-scripts`, then `npm test` and `npm 
 
 The static build shows the Sites sign-in button only when you configure `PULSE_PUBLIC_LOGIN` with the published URL of your Site. Without that setting, a standalone build runs in guest mode.
 
-The public worker defaults to no trusted identity. For a private deployment, set your hosted URL in worker/index.js, bind DB, apply drizzle/0000_pulse.sql + drizzle/0001_receipt.sql and require an identity-verifying gateway that replaces the user header and prevents direct access. Only then enable the boolean TRUSTED_INGRESS flag. Queue tasks expire after 30 minutes and selected image codes after ten minutes. Later requests clean up expired data. Shared images may remain in chat. Your passphrase and PIN protect the local journal only. Never provide real payment details, passwords or codes in commands. Review links, phone numbers and draft recipients on the device.
+The public worker defaults to no trusted identity. For a private deployment, set your hosted URL in worker/index.js, bind DB, apply drizzle/0000_pulse.sql + drizzle/0001_receipt.sql + drizzle/0002_devices.sql and require an identity-verifying gateway that replaces the user header and prevents direct access. Only then enable the boolean TRUSTED_INGRESS flag. Queue tasks expire after 30 minutes and selected image codes after ten minutes. Later requests clean up expired data. Shared images may remain in chat. Your passphrase and PIN protect the local journal only. Never provide real payment details, passwords or codes in commands. Review links, phone numbers and draft recipients on the device.

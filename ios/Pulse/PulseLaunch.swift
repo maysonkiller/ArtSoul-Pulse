@@ -15,21 +15,35 @@ enum PulseLaunch: String, CaseIterable {
         switch self {
         case .telegram: return URL(string: "tg://")!
         case .sms: return URL(string: "sms:")!
-        case .youtube: return URL(string: "https://www.youtube.com/")!
-        case .music: return URL(string: "https://music.youtube.com/")!
-        case .apple: return URL(string: "https://music.apple.com/")!
+        case .youtube: return URL(string: "vnd.youtube://www.youtube.com/")!
+        case .music: return URL(string: "vnd.youtube.music://music.youtube.com/")!
+        case .apple: return URL(string: "music://music.apple.com/")!
         }
     }
 
-    var fallback: URL? {
-        self == .telegram ? URL(string: "https://web.telegram.org/") : nil
+    // HTTPS is available only as an explicit user choice.
+    var website: URL? {
+        switch self {
+        case .telegram: return URL(string: "https://web.telegram.org/")
+        case .sms: return nil
+        case .youtube: return URL(string: "https://www.youtube.com/")
+        case .music: return URL(string: "https://music.youtube.com/")
+        case .apple: return URL(string: "https://music.apple.com/")
+        }
     }
 }
 
 extension Handoff {
-    /// Keep the native recipient / destination alert on every other link.
-    var homeScreen: PulseLaunch? {
+    /// Only exact homepages qualify for the explicit website button.
+    var websiteButton: PulseLaunch? {
         guard url.scheme == "https" else { return nil }
-        return PulseLaunch.allCases.first { $0.url.absoluteString == url.absoluteString }
+        return PulseLaunch.allCases.first { $0.website?.absoluteString == url.absoluteString }
+    }
+
+    /// Handoff has already checked the exact search path, key and length.
+    /// Keep user-entered text on a verified universal link.
+    var playerSearch: Bool {
+        guard url.scheme == "https", url.query != nil, let host = url.host else { return false }
+        return [PulseLaunch.youtube, .music, .apple].contains { $0.website?.host == host }
     }
 }
