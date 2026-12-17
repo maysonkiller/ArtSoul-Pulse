@@ -1,0 +1,14 @@
+.badge.alarm{color:#c6c3ff;background:linear-gradient(145deg,#37376b,#232648)}
+.sleep h1{margin-top:4px}
+.sleep-face{margin:18px 0;padding:16px 8px 23px;text-align:center;border-radius:26px;background:radial-gradient(ellipse at 63% -20%,#485f9266,transparent 65%),linear-gradient(130deg,#232342,#12222f);border:1px solid #474f696e;color:#c7cfe0}
+.sleep-face>svg{display:block;width:min(88%,290px);margin:0 auto 6px}
+#sleep-time{font-size:clamp(2.6rem,13.7vw,4.4rem);font-variant-numeric:tabular-nums;color:#f5fbff;font-weight:560;letter-spacing:-.04em;line-height:1.35}
+#sleep-date{color:var(--mint);font-size:.98rem}
+.sleep-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.sleep-fields input,.sleep-fields select{box-sizing:border-box;font:inherit;font-size:1.05rem;color:var(--text);background:var(--panel);border:1px solid var(--border);height:54px;width:100%;margin:7px 0 12px;border-radius:16px;min-width:0;padding:9px}
+.sleep-fields select{cursor:pointer}
+.sleep-offsets{display:flex;gap:8px;margin-bottom:16px}
+.sleep-offsets button{flex:1;background:#1a2131;color:#cdd5fa;border:1px solid var(--border);font-variant-numeric:tabular-nums}
+.sleep-offsets button:hover,.sleep-offsets button:focus-visible{border-color:var(--mint);color:var(--mint)}
+#sleep-note{color:#ccc3fe}
+@media(max-width:350px){.sleep-fields select{font-size:.95rem;padding-inline:4px}}

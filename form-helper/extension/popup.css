@@ -1,0 +1,19 @@
+:root {
+  color-scheme: dark;
+  color: #f3fffe;
+  background: #0b1019;
+  font: 15px/1.45 system-ui, sans-serif;
+}
+body { margin: 0; min-width: 290px }
+main { max-width: 360px; margin: auto; padding: 18px; overflow-wrap: anywhere }
+h1 { margin: 0 0 12px; font-size: 21px }
+span, bdi { color: #73ffe0 }
+p, dt { color: #c0cbdb; font-size: 14px }
+textarea, button { margin-top: 8px; width: 100%; padding: 11px; border-radius: 12px; box-sizing: border-box }
+textarea { resize: vertical; font: 16px/1.4 monospace; background: #111d2e; border: 1px solid #53677d }
+button { min-height: 46px; border: 0; background: #73ffe0; color: #0b1019; font: 600 16px system-ui; cursor: pointer }
+button:disabled { opacity: .6 }
+#cancel { background: #213247; color: #f3fffe }
+#status:not(:empty) { margin-top: 12px }
+dt { margin-top: 7px }
+dd { margin: 0; white-space: pre-wrap }

@@ -1,0 +1,78 @@
+import WebKit
+import XCTest
+@testable import Pulse
+
+/// Run in an iOS simulator with Pulse as the test host. No private data is used.
+final class BundleTests: XCTestCase {
+    @MainActor
+    func testBundledOriginCanLoadModulesEncryptAndOpenDatabase() async throws {
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(Assets(), forURLScheme: Assets.scheme)
+        config.websiteDataStore = .nonPersistent()
+        let delegate = PageLoad()
+        for name in ["pickPhone", "pulseListen", "pulseStopListening"] {
+            config.userContentController.add(delegate, name: name)
+        }
+        let browser = WKWebView(frame: .zero, configuration: config)
+        browser.navigationDelegate = delegate
+        browser.load(URLRequest(url: Assets.entry))
+        await fulfillment(of: [delegate.finished], timeout: 15)
+        let result = try await browser.callAsyncJavaScript("""
+            if (!window.isSecureContext || !window.crypto?.subtle) return false;
+            const key = await crypto.subtle.generateKey({name:'AES-GCM',length:256}, false, ['encrypt']);
+            await crypto.subtle.encrypt({name:'AES-GCM',iv:crypto.getRandomValues(new Uint8Array(12))}, key, new Uint8Array(4));
+            await new Promise((resolve, reject) => {
+              const request = indexedDB.open('pulse-wk-probe');
+              request.onsuccess = () => { request.result.close(); resolve(); };
+              request.onerror = () => reject(request.error);
+            });
+            const core = await import(new URL('./core.js', document.baseURI).href);
+            if (core.validate('camera', '').kind !== 'camera') return false;
+            return [
+              ['music','Jazz'], ['apple','Jazz'], ['youtube','Jazz'], ['x','Тест'],
+              ['maps','Краков'], ['maps','маршрут до Варшавы'], ['translate','Добро & мир'],
+              ['wiki','Подкаст'], ['podcast','Jazz'], ['telegram','@Example_News'], ['weather','Краков'],
+              ['call','+12025550123'], ['sms','+12025550123'], ['email','person@example.org'],
+              ['web','https://example.org/form']
+            ].map(([kind, value]) => core.href({kind, value}));
+            """, arguments: [:], in: nil, in: .page)
+        let links = try XCTUnwrap(result as? [String])
+        XCTAssertEqual(links.count, 15)
+        for link in links {
+            XCTAssertNotNil(URL(string: link).flatMap(Handoff.init), link)
+        }
+    }
+
+    @MainActor
+    func testInactiveVoiceRequestEndsEmptyAndDoesNotResume() {
+        let input = VoiceInput()
+        var delivered: [String] = []
+        input.resignActive()
+        input.start { delivered.append($0) }
+        XCTAssertEqual(delivered, [""])
+        input.becameActive()
+        input.cancel()
+        XCTAssertEqual(delivered, [""])
+    }
+
+    @MainActor
+    func testOnlyLatestProposalIsReadOnce() {
+        let inbox = Inbox()
+        inbox.offer("Заметка первая")
+        inbox.offer("Заметка вторая")
+        XCTAssertEqual(inbox.take(), "Заметка вторая")
+        XCTAssertNil(inbox.take())
+    }
+}
+
+private final class PageLoad: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        XCTFail("No native action should run on page load.")
+    }
+
+    let finished = XCTestExpectation(description: "Local shell loaded")
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finished.fulfill()
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "pulse-local-gguf",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "npm run build && python3 test.py"
+  },
+  "devDependencies": {
+    "@wllama/wllama": "2.3.7",
+    "esbuild": "0.27.4"
+  }
+}

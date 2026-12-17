@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Build the standalone test APK from the same static files served by the PWA.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+www=${WWW:-$here/../www}
+tools=${BUILD_TOOLS:-${ANDROID_HOME:?set ANDROID_HOME}/build-tools/36.0.0}
+sdk=${ANDROID_JAR:-$ANDROID_HOME/platforms/android-36/android.jar}
+out=${1:-"$here/../../Pulse-Android.apk"}
+build=$(mktemp -d)
+trap 'rm -rf -- "$build"' EXIT
+mkdir -p "$build"/{classes,dex,res/drawable-nodpi,assets}
+cp -R "$here/res/." "$build/res"
+cp "$www/icon-512.png" "$build/res/drawable-nodpi/pulse.png"
+test -f "$www/index.html"
+for asset in "$www"/*; do
+    case "$asset" in
+      */sw.js) continue ;; # No service worker: the entire origin is packaged.
+      *.html|*.css|*.js|*.mjs|*.svg|*.png|*.webmanifest|*.woff2|*.ico|*.json) cp "$asset" "$build/assets/" ;;
+    esac
+done
+model_runtime="${GGUF_JS:-$here/../inference/dist/gguf.js}"
+if [[ ! -s "$model_runtime" ]]; then
+    echo "Build the local runtime in inference/ with npm ci --ignore-scripts && npm run build" >&2
+    exit 1
+fi
+cp "$model_runtime" "$build/assets/gguf.js"
+"$tools/aapt2" compile --dir "$build/res" -o "$build/resources.zip"
+"$tools/aapt2" link -I "$sdk" --manifest "$here/AndroidManifest.xml" -A "$build/assets" \
+    -o "$build/unsigned.apk" "$build/resources.zip"
+java com.sun.tools.javac.Main -source 8 -target 8 -bootclasspath "$sdk:$tools/core-lambda-stubs.jar" -Xlint:-options \
+    -encoding UTF-8 -d "$build/classes" "$here"/*.java
+"$tools/d8" --min-api 30 --lib "$sdk" --output "$build/dex" \
+    "$build"/classes/app/artsoul/pulse/preview/*.class
+zip -qj "$build/unsigned.apk" "$build/dex/classes.dex"
+"$tools/zipalign" -f 4 "$build/unsigned.apk" "$build/aligned.apk"
+# Never ship the signing key. By default a fresh test identity is discarded after every build.
+if [[ -z "${PULSE_KEYSTORE:-}" ]]; then
+    PULSE_KEYSTORE="$build/preview.p12"
+    export PULSE_PASSWORD=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+    keytool -genkeypair -storetype PKCS12 -alias pulse -keyalg RSA -keysize 3072 \
+        -keystore "$PULSE_KEYSTORE" -storepass:env PULSE_PASSWORD -validity 3650 -dname "CN=Pulse Local Preview"
+fi
+"$tools/apksigner" sign --ks "$PULSE_KEYSTORE" --ks-key-alias pulse --ks-pass env:PULSE_PASSWORD \
+    --v4-signing-enabled false --out "$out" "$build/aligned.apk"
+"$tools/apksigner" verify --verbose --print-certs "$out"
+"$tools/zipalign" -c 4 "$out"
+"$tools/aapt" dump permissions "$out"
+sha256sum "$out"

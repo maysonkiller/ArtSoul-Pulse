@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pulse · Формы</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Pulse <span>· Формы</span></h1>
+    <section id="draft">
+      <label for="payload">Вставьте JSON из Pulse</label>
+      <textarea id="payload" rows="6" maxlength="8000" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" placeholder='{"site":"https://example.org/form","fields":{"Имя":"Анна","Город":"Варшава"}}'></textarea>
+      <p>Без паролей, платёжных и других секретных данных. Откройте видимую часть формы на доверенном сайте.</p>
+      <button id="review">Проверить поля</button>
+    </section>
+    <section id="preview" hidden>
+      <p>Убедитесь, что это нужная страница</p>
+      <bdi id="url" dir="ltr"></bdi>
+      <dl id="items"></dl>
+      <p>Сайт сможет прочитать данные сразу после заполнения. Pulse не нажимает «Отправить».</p>
+      <button id="confirm">Заполнить поля</button>
+      <button id="cancel">Отмена</button>
+    </section>
+    <div id="status" role="status"></div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "artsoul-pulse",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs && node scripts/validate-artifact.mjs",
+    "test": "npm run build && node tests/core.test.mjs && node tests/site.mjs && node tests/voice.test.mjs && node tests/ui.mjs && node alarm-tests/alarm.test.mjs && node companion-tests/companion.test.mjs",
+    "dev": "node scripts/local.mjs",
+    "build:inference": "npm --prefix inference run build",
+    "test:inference": "npm --prefix inference test",
+    "test:forms": "node form-helper/test.cjs"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.9",
+    "jsdom": "26.1.0"
+  },
+  "license": "MIT"
+}
