@@ -24,7 +24,12 @@
 
 1. В приложении ChatGPT для iPhone откройте профиль Dot → **Customize → Plugins**. Проверьте доступность плагина Pulse и подключите его. Плагин можно [создать отдельно для себя](../dot-starter/). Если его нет, откройте в Pulse **Мой ChatGPT → Разговаривать с Dot или ChatGPT Live → Скопировать для Dot** и вставьте инструкцию в чат.
 2. Во время звонка Dot или разговора в ChatGPT Live скажите «Через Pulse подготовь будильник на завтра на пять утра и дай ссылку». Если потребуется подтверждение в ChatGPT, используйте экран. Для фонового разговора в ChatGPT включите **Settings → Voice → Background conversations**.
-3. Откройте ссылку из ответа или [пример на 05:00](https://maysonkiller.github.io/ArtSoul-Pulse/v10/#alarm?time=05%3A00&day=tomorrow). День рассчитывается при открытии. Проверьте дату и отсчёт. Нажмите **Открыть в установленном Pulse**, если у вас есть приложение 0.9. На iOS 26+ после разблокировки проверьте данные, нажмите **Установить в iOS** и подтвердите действие. После проверки записи в AlarmKit на главной появится **Следующий будильник Pulse** и время до подъёма. Нажмите **Все** для просмотра списка. Ссылка сама по себе сигнал не ставит.
+3. Если ссылка из плагина ведёт во входящие, примите задание и сверьте дату. «Завтра» отсчитывается от момента создания задачи с учётом часового пояса телефона. Поправки можно внести до запуска установленного приложения.
+4. На iOS 26+ с установленным Pulse 0.10 нажмите **Открыть Pulse и сообщить результат**. Если Safari не переключился, нажмите повторно. Проверьте адрес личного сайта. Запомните код сверки из окна iPhone при первом подключении. Выберите **Установить и сообщить**. Браузер откроется после повторного чтения AlarmKit. Введите восемь символов только на своём сайте. Сайт запомнит отпечаток ключа телефона. Подробности и повтор после сбоя описаны в [руководстве iOS](../ios/README.md#как-передать-результат-в-chatgpt).
+5. Вернитесь к разговору. Если ответа ещё нет, скажите «Проверь результат этой задачи через Pulse». Сообщение о получении задачи не подтверждает установку. Для первой проверки выберите дневное время через несколько минут и дождитесь звонка на заблокированном телефоне.
+
+**Облегчённый вариант.** [Пример на 05:00](https://maysonkiller.github.io/ArtSoul-Pulse/v10/#alarm?time=05%3A00&day=tomorrow) и ссылки из набора Dot без очереди определяют день при открытии. Выберите **Открыть в установленном Pulse** и проверьте дату. Здесь результат виден только на телефоне. Чтобы статус вернулся в ChatGPT, используйте задачу из личного плагина с очередью.
+
 
 ## Микрофон, разговор и задачи
 
@@ -102,7 +107,9 @@ Basic sign-in requires access to Sites and works without Pro. Each Pulse profile
 
 In the ChatGPT mobile app, check your dot’s **Customize → Plugins**. Connect Pulse if available, [create a personal plugin](../dot-starter/), or use **My ChatGPT → Talk with Dot or ChatGPT Live → Copy for Dot** and paste the instructions into chat. Call your dot or ask ChatGPT Live “Use Pulse to prepare a 5 AM alarm for tomorrow and give me the link.” Approve on screen when prompted.
 
-Open the link or [try this example](https://maysonkiller.github.io/ArtSoul-Pulse/v10/#alarm?time=05%3A00&day=tomorrow). The device resolves “tomorrow” when you open it. Check the date and countdown. If you have Pulse 0.9, tap **Open in the installed Pulse app**. On iOS 26+, unlock the phone, review the details, select **Set iOS alarm** and confirm. Check the **Next Pulse alarm** countdown on the home screen and tap **View all** to check the list. The link opens a preview only.
+When the plugin link opens your inbox, accept the task. “Tomorrow” is relative to the request time in the phone’s time zone. Before switching apps, check the date and adjust the time. On iOS 26+ with Pulse 0.10 installed, tap **Open Pulse and report back**. If Safari stays open, tap again. Check the destination, remember the first connection code and choose **Set and report**. When the browser opens after the AlarmKit check, enter the eight characters on your own site only. Return to your conversation and ask “Check this Pulse result” if needed. Receipt of a task alone does not confirm scheduling. Test ringing on a locked phone before relying on it.
+
+**Preview only.** The [5 AM example](https://maysonkiller.github.io/ArtSoul-Pulse/v10/#alarm?time=05%3A00&day=tomorrow) and stateless Dot starter links resolve “tomorrow” on opening. Tap **Open in the installed Pulse app** and review the date. Only the private queue plugin can retrieve signed results.
 
 ### Hands-free chat in Pulse
 
