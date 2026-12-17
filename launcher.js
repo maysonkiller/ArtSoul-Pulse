@@ -1,25 +1,28 @@
 import {t} from './locale.js'
-import {icon} from './ui.js'
+import {escape,icon} from './ui.js'
 import {guard,labels,validate} from './core.js'
+import {appLinks} from './app-link.js'
 
 // These targets never carry a recipient, search terms or a message. Other
 // commands keep the explicit destination review, even if they came from chat.
-const destinations={
-  telegram:'tg://',sms:'sms:',youtube:'https://www.youtube.com/',
-  music:'https://music.youtube.com/',apple:'https://music.apple.com/'
-}
+const destinations=['telegram','sms','youtube','music','apple']
 export function mountLauncher(root,task,{native,copy,notify,edit,showProfile,speak}){
  const {kind,query=''}=task
- if(!Object.hasOwn(destinations,kind)||task.value)throw Error('Unknown action')
- const url=destinations[kind],name=labels[kind]
+ if(!destinations.includes(kind)||task.value)throw Error('Unknown action')
+ const name=labels[kind]
  const telegram=kind==='telegram'
- const linkText=t('Открыть ','Open ')+name
- const target=telegram&& !/Android|iPhone|iPad|iPod/.test(navigator.userAgent)&&!native?'https://web.telegram.org/':url
+ const iosBridge=native&&window.webkit?.messageHandlers?.pulseLaunch
+ const platform=iosBridge?'ios':native&&window.PulseAndroid?'android':root.ownerDocument.defaultView.navigator
+ const {primary:target,web}=appLinks({kind,value:''},platform)
+ const linkText=web?t('Открыть приложение ','Open the app · ')+name:t('Открыть ','Open ')+name
+ // In the native iOS view a new window marks the explicit website button.
+ // The delegate still requires a user tap and an exact, permitted homepage.
+ const webTarget=iosBridge?' target="_blank"':''
  root.innerHTML='<div class="line"><span class="badge '+kind+'">'+icon(kind)+'</span><h1>'+name+'</h1></div>'+
    '<p role="status" id="launch-info"></p>'+
    (native?'<button class="primary" id="launch-go">'+linkText+'</button>':
-    '<a class="primary" rel="noreferrer noopener" id="launch-go" href="'+target+'">'+linkText+'</a>')+
-   (telegram&&!native&&target===url?'<a class="secondary" rel="noreferrer noopener" href="https://web.telegram.org/">Telegram Web</a>':'')+
+    '<a class="primary" rel="noreferrer noopener" id="launch-go" href="'+escape(target)+'">'+linkText+'</a>')+
+   (web?'<a class="secondary" id="launch-web" rel="noreferrer noopener"'+webTarget+' href="'+escape(web)+'">'+t('Открыть сайт','Open website')+'</a>':'')+
    (telegram?'<label for="tg-lookup">'+t('Публичное имя или поиск по тексту','Public username or search text')+'</label>'+
     '<input id="tg-lookup" autocomplete="off" maxlength="100" placeholder="@example">'+
     '<div class="tg-filters"><button id="tg-last">'+t('Последнее сообщение','Latest message')+'</button><button id="tg-unread">'+t('Непрочитанные','Unread')+'</button></div>'+
@@ -27,7 +30,8 @@ export function mountLauncher(root,task,{native,copy,notify,edit,showProfile,spe
     '<button id="launch-edit" class="secondary">'+(kind==='sms'?t('Указать номер','Enter a number'):t('Найти по названию','Search by title'))+'</button>')
  const $=key=>root.querySelector('#'+key)
  const info=$('launch-info')
- const fallback=t('Нажмите кнопку открытия, если приложение не запустилось.','Tap Open if the app did not launch.')
+ const fallback=web?t('Если приложение не открылось, нажмите кнопку ниже. Сайт можно выбрать отдельно.','If the app did not open, tap the button below. You can also choose the website.'):
+  t('Нажмите кнопку открытия, если приложение не запустилось.','Tap Open if the app did not launch.')
  info.textContent=kind==='sms'?t('Без адресата. Сообщения не отправляются.','No recipient. No message is sent.'):fallback
  let closed=false
  const blocked=ev=>{
@@ -45,7 +49,9 @@ export function mountLauncher(root,task,{native,copy,notify,edit,showProfile,spe
      info.textContent=t('Приложение не открылось. Проверьте установку или выберите другое действие.','Could not open the app. Check installation or choose another action.')
      return
    }
-   if(target.startsWith('https:')||navigator.userActivation?.isActive){
+   // A completed dictation can outlast browser user activation. For these
+   // fixed destinations try the app once, retaining a direct tap if blocked.
+   if(web||target.startsWith('https:')||navigator.userActivation?.isActive){
      try{window.location.assign(target);return}catch{}
    }
    info.textContent=fallback

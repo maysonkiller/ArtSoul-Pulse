@@ -1,0 +1,8 @@
+Pulse optional speech pack
+The two model archives were repackaged from ZIP to tar.gz. Model data are unchanged.
+Vosk small Russian 0.22 and English (US) 0.15, Alpha Cephei, Apache License 2.0.
+https://alphacephei.com/vosk/models
+Vosk API, Alpha Cephei, Apache License 2.0. https://github.com/alphacep/vosk-api
+Vosk Browser 0.0.8 by C. O'Reilly and contributors, Apache License 2.0.
+https://github.com/ccoreilly/vosk-browser
+Pulse separates the worker and replaces IDBFS persistence with verified compressed model caching. See LICENSE.txt and the library files for notices.

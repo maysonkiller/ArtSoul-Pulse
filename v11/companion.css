@@ -1,0 +1,167 @@
+.iskra {
+  --sk-line: #b6d6ff26;
+  --sk-surface: #1b2537;
+  --sk-accent: var(--mint);
+  --sk-size: min(60vw, 29vh, 244px);
+  --sk-size: min(60vw, 29svh, 244px);
+}
+.sk-top, .sk-actions, #iskraExamples, #iskraAsk, .sk-privacy {
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+.sk-top {justify-content:space-between;text-align:center;margin-top:-3px}
+.sk-top>div {min-width:0}
+.sk-top h1 {font-size:1.55rem;margin:0 0 -3px;font-weight:650;overflow-wrap:anywhere}
+.sk-top h1.sk-long {font-size:1.15rem;line-height:1.25}
+#iskraMode {margin:auto}
+#iskraClear, #iskraBack {flex:none}
+#iskraClear, #iskraBack {width:44px;background:#ffffff09;color:#c7d4ee;border:1px solid var(--sk-line);border-radius:50%}
+#iskraClear:disabled {opacity:.33}
+#iskraMode {min-height:36px;font-size:.84rem;color:var(--purple);padding:0 8px;gap:6px;letter-spacing:0}
+#iskraMode[aria-expanded=true] svg {transform:rotate(180deg)}
+#iskraInfo {padding:2px 15px;margin-top:8px;border-radius:20px;border:1px solid var(--sk-line);background:#121c2d}
+#iskraInfo p {font-size:.92rem;margin:12px 0}
+#iskraPicker {position:relative;display:block;padding:13px 10px;color:var(--mint);border:1px solid var(--sk-line);border-radius:16px;text-align:center;background:#142933}
+#iskraPicker:focus-within {outline:1px solid var(--mint)}
+#iskraPicker input {position:absolute;inset:0;opacity:0;cursor:pointer;margin:0;padding:0;width:100%;height:100%;min-height:0}
+#iskraRename {color:var(--mint);margin:0 auto 6px}
+.sk-center {text-align:center}
+#iskraOrb {position:relative;margin:10px auto 6px;width:var(--sk-size);aspect-ratio:1;border-radius:50%;isolation:isolate}
+.sk-glass {position:absolute;inset:0;pointer-events:none}
+.sk-glass::before, .sk-glass::after {
+  content:"";
+  position:absolute;
+  border-radius:50%;
+  z-index:-1;
+}
+.sk-glass::before {
+  inset:10%;
+  background:radial-gradient(ellipse at 68% 88%,#45e8eea3,transparent 52%),
+             radial-gradient(ellipse at 22% 10%,#a37dffbd,transparent 55%),
+             radial-gradient(ellipse at 62% 36%,#21418a,transparent 68%), #0d1d49;
+  box-shadow:inset 4px 9px 16px #f4e3ff52,inset -3px -6px 10px #6effe09c,
+             0 -12px 56px #864aff42,4px 12px 50px #219eff5e;
+}
+.sk-glass::after {inset:4%;border:1px solid #b5ceff26;box-shadow:inset 0 0 14px #cdd9ff0e}
+.sk-glass svg {width:100%;height:100%;overflow:visible}
+.sk-first {transform:rotate(32deg)}
+.sk-second {transform:rotate(122deg)}
+.sk-star, .sk-bars {filter:drop-shadow(0 0 7px #cafffe)}
+.sk-bars {display:none}
+.iskra[data-phase=listening] .sk-glass::before {background:radial-gradient(ellipse at 70% 75%,#166b85,#126f78 35%,#124b7f 62%,#242061)}
+.iskra[data-phase=speaking] .sk-glass::before {background:radial-gradient(ellipse at 25% 15%,#b087ff,#553ba4 40%,#2753a9 74%,#1999bc)}
+.iskra:is([data-phase=listening],[data-phase=speaking]) .sk-bars {display:block}
+.iskra:is([data-phase=listening],[data-phase=speaking]) .sk-star {display:none}
+.iskra:is([data-phase=thinking],[data-phase=loading]) .sk-glass::after {
+  border-top:3px solid #c1e9ff;
+  border-left:2px solid #bda9ff;
+}
+#iskraState {font-size:clamp(1.48rem,6.6vw,1.9rem);font-weight:640;letter-spacing:-.04em}
+#iskraHint {font-size:.88rem;margin:3px auto 17px;max-width:310px;line-height:1.4;text-wrap:balance}
+#iskraPartial {grid-column:1/-1;color:var(--mint);overflow-wrap:anywhere;unicode-bidi:plaintext;margin:0 auto 12px}
+.iskra[data-recording=hearing] #iskraState, .iskra[data-recording=partial] #iskraState {color:var(--mint)}
+#iskraVoiceNote {font-size:.92rem;line-height:1.4;margin:12px 0 0;padding:12px 14px;border:1px solid #796147;border-radius:16px;background:#31261b;color:#ffe0b9;overflow-wrap:anywhere;scroll-margin-bottom:calc(96px + env(safe-area-inset-bottom))}
+.sk-actions {justify-content:center;max-width:375px;margin:0 auto;flex-wrap:wrap}
+.sk-actions button {flex:1;min-width:0;max-width:195px;min-height:52px;padding:8px;border-radius:26px}
+#iskraLive, #iskraRetry, #iskraTalk, #iskraCut {color:#052521;background:var(--sk-accent);font-weight:650;box-shadow:0 5px 25px #57edd414}
+#iskraLive, #iskraRetry {flex:1 0 100%;width:100%;max-width:375px;min-height:50px;border-radius:26px;font-size:1.04rem;letter-spacing:-.02em}
+#iskraRetry {margin:10px auto 0;padding:8px 14px;scroll-margin-block:100px}
+#iskraLive:not([hidden]) + #iskraTalk, #iskraReplay {color:#d2e7ff;background:#1a293d;border:1px solid #b6d6ff40;font-weight:550;font-size:.88rem;min-height:44px;box-shadow:none}
+#iskraStop {flex:1.5;max-width:100%;color:#ffd5dd;background:#421e31;border:1px solid #f17e9d55}
+#iskraStop svg {fill:currentColor}
+.iskra[data-live=true] #iskraStop {min-height:50px}
+.iskra[data-live=true] #iskraHint {color:var(--mint)}
+.iskra[data-options=true] {--sk-extra:44px}
+.sk-options {display:flex;justify-content:center;align-items:center;gap:12px}
+.sk-options button {color:#b4cced;font-weight:500;letter-spacing:0;font-size:.85rem;max-width:100%;min-width:0}
+#iskraStandby span {overflow-wrap:anywhere}
+.sk-options svg {width:17px;color:var(--mint)}
+.iskra[data-options=true] #iskraLog {margin-top:0}
+.iskra:not([data-phase=idle]) #iskraExamples {display:none}
+#iskraExamples {flex-wrap:wrap;justify-content:center;margin:clamp(16px,3.8vh,35px) auto 15px;gap:6px}
+.iskra[data-standby=true] #iskraExamples {margin-top:8px}
+#iskraExamples button {font-size:.84rem;color:#c1cde0;background:#ffffff06;padding:5px 11px;border:1px solid var(--sk-line);border-radius:24px;font-weight:500;min-height:42px}
+#iskraAsk {background:var(--sk-surface);border:1px solid #3b4860;padding:5px;gap:5px;border-radius:27px;margin-top:15px}
+#iskraAsk:focus-within {outline:1px solid var(--mint)}
+#iskraText {border:0;min-width:0;background:none;min-height:44px;margin:0;padding:6px 0 6px 11px;outline:none}
+#iskraSend {background:#334566;color:#e3efff;border-radius:50%;flex:none;width:44px}
+#iskraText:not(:placeholder-shown) + #iskraSend {background:var(--mint);color:#082720}
+.sk-privacy {align-items:flex-start;color:var(--soft);font-size:.79rem;line-height:1.43;padding:0 8px;margin:13px auto 0;gap:7px;max-width:380px}
+.sk-privacy svg {width:16px;height:16px}
+.iskra.sk-chat {--sk-size:clamp(98px,16vh,142px)}
+.sk-chat #iskraOrb {margin:5px auto 0}
+.sk-chat #iskraState {font-size:1.25rem}
+.sk-chat #iskraHint {font-size:.83rem;margin:2px auto 11px}
+.sk-chat .sk-actions button {min-height:44px}
+#iskraLog {
+  margin:16px auto 0;
+  border-top:1px solid var(--sk-line);
+  padding:0 5px;
+  max-height:clamp(165px,calc(100vh - var(--sk-size) - 485px - var(--sk-extra,0px)),490px);
+  max-height:clamp(165px,calc(100dvh - var(--sk-size) - 485px - var(--sk-extra,0px) - env(safe-area-inset-top) - env(safe-area-inset-bottom)),490px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scroll-padding:12px;
+}
+#iskraLog>div {margin-top:13px;overflow-wrap:anywhere;white-space:pre-wrap;unicode-bidi:plaintext}
+.sk-user {width:fit-content;max-width:90%;margin-left:auto;background:#24344f;padding:9px 14px;border-radius:17px 17px 4px;color:#e9f2ff}
+.sk-answer {padding-left:12px;border-left:2px solid #80efd89e;margin-bottom:5px}
+#iskraReview {width:100%;padding:12px 14px;justify-content:space-between;text-align:left;background:#173334;color:var(--mint);border:1px solid #568c81a1;margin-top:10px;overflow-wrap:anywhere}
+#iskraReview span {min-width:0}
+#iskraReview small {margin:4px 0 0;color:#e3f8f6;max-height:110px;overflow:auto;line-height:1.5}
+@media (max-width:410px) {
+  #iskraExamples button {font-size:.78rem;padding-inline:8px}
+  .sk-actions {gap:6px}
+  .sk-actions button {gap:4px;padding-inline:4px;font-size:.9rem}
+  .sk-actions svg {width:18px}
+}
+@media (max-width:355px) {
+  #iskraExamples button:nth-child(2) {display:none}
+  #iskraMode {font-size:.78rem;padding-inline:0}
+  .sk-actions svg {display:none}
+}
+@media (max-height:790px) {
+  .iskra {--sk-size:min(50vw,23vh)}
+  .sk-chat .sk-center {display:grid;grid-template-columns:90px 1fr;align-items:end;text-align:left;gap:0 8px;margin-bottom:7px}
+  .sk-chat #iskraHint {margin:2px 0 0;align-self:start;text-wrap:pretty}
+  .sk-chat #iskraOrb {grid-row:span 2;width:88px;margin:0}
+  .sk-chat #iskraLog {max-height:clamp(145px,calc(100vh - 510px - var(--sk-extra,0px)),300px)}
+  #iskraExamples {margin:15px auto 10px}
+  #iskraOrb {margin:0 auto}
+}
+@media (max-height:660px) {
+  .iskra {--sk-size:min(40vw,20vh)}
+  #iskraState {font-size:1.28rem}
+  #iskraHint {margin-bottom:10px;font-size:.81rem}
+  .sk-actions button {min-height:44px}
+  .sk-privacy {margin-top:8px;font-size:.76rem}
+  #iskraAsk {margin-top:10px}
+  #iskraExamples {margin-top:10px}
+  .iskra[data-standby=true] #iskraExamples {display:none}
+}
+@media (max-height:590px) {
+  #iskraExamples {display:none}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .sk-glass {animation:sk-breathe 5s ease-in-out infinite}
+  .sk-first {animation:sk-spin 25s linear infinite}
+  .sk-second {animation:sk-spin 34s linear infinite reverse;animation-delay:-11s}
+  .iskra:not([data-phase=idle]) .sk-first {animation-duration:9s}
+  .iskra[data-phase=listening] .sk-glass {animation-duration:1.8s}
+  .iskra[data-phase=speaking] .sk-glass {animation-duration:.78s}
+  .iskra:is([data-phase=thinking],[data-phase=loading]) .sk-glass::after {animation:sk-spin 1.3s linear infinite}
+  .sk-bars path {animation:sk-voice .82s ease-in-out infinite}
+  .sk-bars path:nth-child(even) {animation-delay:-.21s;animation-duration:.59s}
+  .sk-bars path:nth-child(3) {animation-duration:.72s;animation-delay:-.32s}
+  .sk-bars path:last-child {animation-delay:-.6s}
+  [data-phase=speaking] .sk-bars path {animation-duration:.49s}
+  @keyframes sk-breathe {50%{transform:scale(.955)}}
+  @keyframes sk-spin {from{transform:rotate(32deg)}to{transform:rotate(392deg)}}
+  @keyframes sk-voice {0%,100%{transform:scaleY(.5)}50%{transform:scaleY(1.2)}}
+}
+.sk-account{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+.sk-account button{border:1px solid var(--sk-line);font-weight:550;min-height:38px;border-radius:20px;font-size:.86rem;color:#c7daf7;background:#162337;padding:6px 14px}
+#iskraAccount{color:var(--mint)}
+#iskraCopy{min-height:38px;margin:6px auto 0;font-size:.85rem}

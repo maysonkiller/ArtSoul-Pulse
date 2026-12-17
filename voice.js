@@ -30,13 +30,16 @@ const errors = {
   timeout:t('Служба распознавания не ответила.','Speech recognition did not respond.'),
   aborted:t('Распознавание прервано.','Speech recognition was interrupted.')
 }
-function speechError(code) {
+function speechError(code, suggestSafari=false) {
   if (typeof code!=='string') code=typeof code?.code==='string' ? code.code : code?.name
   if (['not-allowed','service-not-allowed','NotAllowedError','SecurityError'].includes(code)) code='denied'
+  if (code==='AbortError') code='aborted'
   if (['NotFoundError','NotReadableError'].includes(code)) code='audio-capture'
   if (code==='language-not-supported') code='language'
   if (typeof code!=='string' || !Object.hasOwn(errors,code)) code='unavailable'
-  const hint = t('Нажмите в поле ввода и продиктуйте текст через микрофон клавиатуры.','Tap the text field and use the microphone on your keyboard.')
+  const hint = suggestSafari
+    ? t('Выберите в меню «Открыть в Safari» или продиктуйте текст в поле ввода через микрофон клавиатуры.','Choose “Open in Safari” from the menu or tap the text field and use the microphone on your keyboard.')
+    : t('Нажмите в поле ввода и продиктуйте текст через микрофон клавиатуры.','Tap the text field and use the microphone on your keyboard.')
   return Object.assign(Error(errors[code]+' '+hint),{code})
 }
 
@@ -56,30 +59,55 @@ function nativeVoice(host) {
 // A single owner for speech input and output. Only a final transcript resolves
 // listen() with text. Progress belongs to this turn alone and is never stored.
 export function createVoice(host = window) {
-  let cancel, asked = false, serial = 0, webFailure
-  const stopVoice = () => cancel?.()
+  let cancel, asked = false, serial = 0, needsTap, nextProvider
+  function stopVoice() {
+    nextProvider = undefined
+    cancel?.()
+  }
   const nav = host.navigator || {}
   const apple = /iPhone|iPad|iPod|CriOS/.test(nav.userAgent) || (nav.platform==='MacIntel' && nav.maxTouchPoints>1)
-  const localVoice = () => host.PulseLocalSpeech?.enabled?.() ? host.PulseLocalSpeech : null
-  const webVoice = () => webFailure ? null : host.SpeechRecognition || host.webkitSpeechRecognition
-  const canListen = () => !!localVoice() || !!nativeVoice(host) || typeof webVoice()==='function'
-  // WebKit can require a fresh tap and another system prompt for each turn.
-  const canAutoListen = () => !!localVoice() || !!nativeVoice(host) || (!apple && typeof webVoice()==='function')
+  const suggestSafari = apple && (!/Safari/.test(nav.userAgent) || /CriOS|FxiOS|EdgiOS|OPiOS|GSA|ChatGPT/.test(nav.userAgent))
+  function input() {
+    const local = host.PulseLocalSpeech
+    if (local?.enabled?.()) return {provider:local,local}
+    const native = nativeVoice(host)
+    if (native) return {provider:host.PulseAndroid || 'ios',native}
+    const Voice = host.SpeechRecognition || host.webkitSpeechRecognition
+    return typeof Voice==='function' ? {provider:Voice,Voice} : {}
+  }
+  const canListen = () => !!input().provider
+  // A browser may expose speech recognition but still require a fresh tap.
+  // Keep manual retry available even after a WebKit permission or startup error.
+  function canAutoListen() {
+    const {provider} = input()
+    return !!provider && provider!==needsTap
+  }
 
   function listen(authorized=false, onStatus, mode) {
-    stopVoice()
     // The local model has its own opt-in. It never grants consent to a
     // different provider, even if the device microphone fails to start.
-    const local = localVoice()
-    const native = local ? null : nativeVoice(host)
-    const Voice = local || native ? null : webVoice()
-    if (!local && !native && typeof Voice!=='function') return Promise.reject(speechError(webFailure))
-    if (!local && !asked && !authorized && !rememberChoice(host) && !globalThis.confirm(t('Сервис распознавания может обрабатывать голос вне телефона. Не диктуйте секреты. Разрешить диктовку до блокировки Pulse?','Your speech provider may process audio outside this phone. Do not speak secrets. Allow dictation until Pulse locks?'))) return Promise.resolve('')
-    if (!local && !authorized) asked = true
+    const {provider,local,native,Voice} = input()
+    const auto = mode==='auto', dialog = auto || mode==='dialog'
+    // Only an explicitly started dialogue may renew its own turn. Never open
+    // a prompt, switch providers or interrupt active audio from a stale timer.
+    if (auto && cancel) return Promise.reject(speechError('aborted'))
+    if ((dialog && host.document?.hidden) || (auto && (!nextProvider || nextProvider!==provider))) {
+      nextProvider = undefined
+      return Promise.reject(speechError('aborted'))
+    }
+    stopVoice()
+    if (!provider) return Promise.reject(speechError('unavailable',suggestSafari))
+    // Companion confirms continuous listening and provider disclosure together.
+    // That choice doesn't grant permission for subsequent single dictations.
+    if (!dialog && !local && !authorized) {
+      if (!asked && !rememberChoice(host) && !globalThis.confirm(t('Сервис распознавания может обрабатывать голос вне телефона. Не диктуйте секреты. Разрешить диктовку до блокировки Pulse?','Your speech provider may process audio outside this phone. Do not speak secrets. Allow dictation until Pulse locks?'))) return Promise.resolve('')
+      asked = true
+    }
+    if (needsTap===provider) needsTap = undefined
     const id = native?.listenTurn ? uuid7() : null
     const lang = speechTag()
     return new Promise((resolve, reject) => {
-      let rec, deadline, silence, done=false, partial=false, stopping=false
+      let rec, deadline, silence, done=false, partial=false, stopping=false, started=false
       function status(phase,text='') {
         if (done || !Object.hasOwn(progress,phase)) return
         onStatus?.({phase,message:progress[phase],text,lang})
@@ -107,13 +135,16 @@ export function createVoice(host = window) {
           if (rec) rec.abort()
         } catch {}
         if (err) {
-          const error = speechError(err)
-          // Some iOS browsers expose a constructor but never deliver speech.
-          // Keep the keyboard path available without prompting again on each tap.
-          if (Voice && (/CriOS/.test(nav.userAgent) || (apple && error.code==='denied'))) webFailure=error.code
+          const error = speechError(err,Voice && suggestSafari)
+          // A silent failure to start WebKit isn't a quiet microphone.
+          if (error.code!=='no-speech' || partial || (Voice && !started)) needsTap = provider
+          else if (dialog) nextProvider = provider
           if (local && typeof err.userMessage==='string' && err.userMessage.trim()) error.message=err.userMessage
           reject(error)
-        } else resolve(text)
+        } else {
+          if (dialog && text) nextProvider = provider
+          resolve(text)
+        }
       }
       function noResult() {
         return partial ? 'incomplete' : 'no-speech'
@@ -190,7 +221,6 @@ export function createVoice(host = window) {
           rec.lang = lang
           rec.continuous = false
           rec.interimResults = true
-          let started=false
           rec.onstart = rec.onaudiostart = () => {
             if (done || started) return
             started=true
@@ -207,7 +237,8 @@ export function createVoice(host = window) {
             status('processing')
           }
           rec.onresult = onResult
-          rec.onend = rec.onnomatch = () => finish('',noResult())
+          rec.onend = () => finish('',started || partial ? noResult() : 'aborted')
+          rec.onnomatch = () => finish('',noResult())
           rec.onerror = event => finish('',event.error==='no-speech' ? noResult() : event.error || 'unavailable')
           silence = setTimeout(()=>finish('','timeout'),12000)
           rec.start()
@@ -215,9 +246,14 @@ export function createVoice(host = window) {
       } catch (error) { finish('',error || 'unavailable',true) }
     })
   }
-  function speak(text) {
-    stopVoice()
-    if (typeof text !== 'string' || !text.trim()) return Promise.resolve(false)
+  function speak(text, {keepDialog=false}={}) {
+    // A reply belongs to the dialogue. Preserve the next turn across playback
+    // for the visible conversation, never through an explicit stop or timeout.
+    cancel?.()
+    if (typeof text !== 'string' || !text.trim()) {
+      nextProvider = undefined
+      return Promise.resolve(false)
+    }
     return new Promise(resolve => {
       const android = host.PulseAndroid, id = String(++serial)
       let u, timer, done = false
@@ -226,6 +262,7 @@ export function createVoice(host = window) {
         done = true
         clearTimeout(timer)
         cancel = undefined
+        if (!ok && (abort || !keepDialog)) nextProvider = undefined
         if (u) u.onstart = u.onend = u.onerror = null
         if (android?.speak) host.removeEventListener('pulse-spoken', onSpoken)
         if (abort) try {

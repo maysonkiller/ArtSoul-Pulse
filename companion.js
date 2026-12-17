@@ -114,7 +114,7 @@ function dateReply(q, now) {
 // The model is downstream of this function and can only supply plain reply text.
 export function createDialogue() {
   let name = '', last = '', context = '', index = 0, offer = '', alarmCard
-  return (input, {now = new Date(), useModel = false, previousAnswer, quick} = {}) => {
+  return (input, {now = new Date(), useModel = false, previousAnswer, quick, deviceReply} = {}) => {
     guard(input)
     const raw = wakeMatch(input) ?? wakeMatch(input, 'Галя') ?? wakeMatch(input, 'Гала') ??
       wakeMatch(input, 'Galya') ?? wakeMatch(input, 'Gala') ?? input.trim()
@@ -138,7 +138,10 @@ export function createDialogue() {
       }
       return {answer:t('Нажмите «' + task.title + '», чтобы проверить команду.', 'Tap “' + task.title + '” to review this command.'), task}
     }
-    if (/^(?:стоп|хватит|отмена|отмени|остановись|замолчи|заверши(?:ть)? (?:диалог|разговор)|выключи микрофон|stop|stop listening|stop talking|cancel|quiet|(?:end|stop|close) (?:the )?(?:chat|conversation|voice chat)|turn off (?:the )?(?:mic|microphone))$/.test(command)) {
+    // A reply from the device router replaces stale offers and can be
+    // repeated, but must never become input to the local command parser.
+    if (deviceReply) return reply(deviceReply)
+    if (/^(?:стоп|хватит(?: слушать)?|отмена|отмени|остановись|замолчи|(?:заверши(?:ть)?|закончи(?:ть)?|останови) (?:диалог|разговор)|конец разговора|(?:выключи|отключи) микрофон|stop|stop listening|stop talking|cancel|quiet|(?:end|stop|close) (?:the )?(?:chat|conversation|voice chat)|turn off (?:the )?(?:mic|microphone))$/.test(command)) {
       return {answer:t('Микрофон выключен.', 'The microphone is off.'), end:true, silent:true}
     }
     if (/^(?:пока|до встречи|до свидания|спокойной ночи|на этом все|bye|goodbye|good night|see you(?: later)?|that's all)$/.test(q)) {
@@ -317,18 +320,22 @@ const states = isEN ? {
   idle:['Where shall we start?', 'Say one phrase'],
   listening:['Listening…', 'Stop listening'],
   thinking:['Thinking…', 'Interrupt and speak'],
+  routing:['Sending request…', 'Cancel request'],
+  waiting:['Still here…', 'End conversation'],
   speaking:['Speaking…', 'Interrupt and speak'],
   loading:['Loading the model…', 'Cancel loading']
 } : {
   idle:['С чего начнём?', 'Сказать одну фразу'],
   listening:['Слушаю…', 'Остановить микрофон'],
   thinking:['Думаю…', 'Перебить и говорить'],
+  routing:['Передаю команду…', 'Прервать запрос'],
+  waiting:['Я на связи…', 'Завершить разговор'],
   speaking:['Говорю…', 'Перебить и говорить'],
   loading:['Загружаю модель…', 'Отменить загрузку']
 }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-export function mountCompanion(root, {back, notify, execute, listen, speak, stopVoice, quick, startStandby, connectChat, chatModel,
+export function mountCompanion(root, {back, notify, execute, listen, speak, stopVoice, quick, routeDevice, startStandby, connectChat, chatModel,
   canListen = () => true, canAutoListen = canListen, openVoiceSetup, localSpeech, copy, sameAccount = () => true}) {
   const assistant = assistantName()
   const persona = t(
@@ -375,11 +382,11 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       <p id="iskraPartial" aria-live="off" hidden></p>
     </div>
     <div class="sk-actions">
+      <button id="iskraLive" aria-describedby="iskraHint">${icon('audio')}${t('Начать разговор','Start conversation')}</button>
       <button id="iskraTalk">${icon('mic')}<span></span></button>
-      <button id="iskraLive">${icon('audio')}${t('Диалог','Voice chat')}</button>
       <button id="iskraReplay">${icon('companion')}<span></span></button>
       <button id="iskraCut">${icon('mic')}${t('Перебить','Interrupt')}</button>
-      <button id="iskraStop">${icon('stop')}${t('Стоп','Stop')}</button>
+      <button id="iskraStop">${icon('stop')}<span></span></button>
     </div>
     <div class="sk-options">
       <button id="iskraStandby" hidden>${icon('audio')}<span></span></button>
@@ -388,6 +395,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     <div id="iskraLog" role="log" aria-live="polite" tabindex="0" hidden></div>
     <div id="iskraExamples">${prompts.map(title => '<button>' + title + '</button>').join('')}</div>
     <p id="iskraVoiceNote" role="status" hidden></p>
+    <button id="iskraRetry" aria-describedby="iskraVoiceNote" hidden>${icon('mic')}<span></span></button>
     <button id="iskraCopy" class="quiet" hidden>${t('Скопировать ответ','Copy answer')}</button>
     <form id="iskraAsk">
       <input id="iskraText" autocomplete="off" enterkeyhint="send" maxlength="12000" aria-describedby="iskraVoiceNote" placeholder="${t('Ваше сообщение…', 'Type a message…')}" aria-label="${t('Сообщение', 'Message')}">
@@ -399,6 +407,8 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   const log = get('Log'), input = get('Text'), picker = get('Picker').querySelector('input')
   const partial = get('Partial'), note = get('VoiceNote')
   const keyboardHelp = t('Коснитесь поля и нажмите микрофон на клавиатуре. Затем нажмите ↑.', 'Tap the text field, then the microphone on your keyboard. Tap ↑ to send.')
+  const ios = /iPhone|iPad|iPod/.test(window.navigator.userAgent) ||
+    (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
   view.querySelector('h1').textContent = assistant
   if ([...assistant].length > 12) view.querySelector('h1').className = 'sk-long'
   log.setAttribute('aria-label', t('Беседа · ', 'Chat with ') + assistant)
@@ -409,7 +419,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   let chat = createDialogue(), model = chatModel || null, fileModel = false, history = '', lastAnswer = ''
   let availability = 'unavailable'
   let phase = 'idle', live = false, closed = false, revision = 0, controller, reachedLimit = false
-  let narration = '', keyboardReply = false
+  let narration = '', keyboardReply = false, retry = null
   let atBottom = true, alarmTimer
   log.onscroll = () => { atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 4 }
   const resize = window.ResizeObserver && new window.ResizeObserver(() => {
@@ -453,6 +463,20 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     get('Privacy').textContent = viaChat() ? t('Диктовку может обрабатывать внешний сервис. История ChatGPT хранится отдельно.', 'A speech service may process your voice. ChatGPT manages its own history.') : t('При выходе беседа в Pulse исчезнет. Диктовку может обрабатывать внешний сервис.', 'Leaving clears this chat in Pulse. A speech service may process your voice.')
   }
 
+  function startButtons() {
+    const idle = phase === 'idle'
+    const mic = canListen()
+    const dictate = !mic || retry !== null
+    const label = dictate ? t('Диктовка', 'Dictate') : t('Одна фраза', 'One phrase')
+    if (idle) get('Orb').setAttribute('aria-label', dictate ? label : states.idle[1])
+    get('Talk').querySelector('span').textContent = label
+    get('Live').hidden = !idle || dictate || !canAutoListen()
+    get('Retry').hidden = !idle || !mic || retry === null
+    get('Retry').querySelector('span').textContent = retry
+      ? t('Повторить и продолжить разговор', 'Retry and resume conversation')
+      : t('Повторить запись', 'Try microphone again')
+  }
+
   function state(next) {
     phase = view.dataset.phase = next
     view.dataset.live = String(live)
@@ -463,14 +487,13 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     partial.textContent = ''
     partial.hidden = true
     get('State').textContent = idle && log.childElementCount ? t('Я на связи', 'Ready when you are') : states[next][0]
-    const dictate = t('Диктовка', 'Dictate')
-    get('Orb').setAttribute('aria-label', idle && !mic ? dictate : states[next][1])
-    get('Talk').querySelector('span').textContent = mic ? t('Сказать', 'Speak') : dictate
+    get('Orb').setAttribute('aria-label', states[next][1])
+    startButtons()
     get('Talk').hidden = get('Replay').hidden = !idle
     get('Replay').querySelector('span').textContent = narration ? t('Озвучить', 'Read aloud') : t('Проверить звук', 'Test sound')
-    get('Live').hidden = !idle || !handsFree
     get('Cut').hidden = !['thinking','speaking'].includes(next)
     get('Stop').hidden = idle
+    get('Stop').querySelector('span').textContent = live ? t('Завершить разговор','End conversation') : t('Стоп','Stop')
     get('Examples').hidden = !!log.childElementCount || !note.hidden
     get('Standby').hidden = view.dataset.standby !== 'true'
     get('Standby').disabled = !idle
@@ -481,7 +504,10 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     get('Clear').disabled = !log.childElementCount && !model && !input.value
     if (!idle) {
       get('Hint').textContent = next === 'loading' ? t('Можно отменить в любой момент', 'You can cancel at any time')
-        : live ? t('Диалог · микрофон включится после ответа', 'Voice chat · Listening resumes after I reply')
+        : next === 'waiting' ? t('Было тихо. Снова включаю микрофон…', 'It was quiet. Starting the microphone again…')
+        : next === 'routing' ? t('Жду ответа от Pulse', 'Waiting for Pulse')
+        : live && next === 'listening' ? t('Чтобы закончить, скажите «Стоп»', 'Say “Stop” to end the conversation')
+        : live ? t('После ответа снова слушаю', 'Listening resumes after I reply')
         : next === 'listening' ? t('Одна фраза', 'One phrase') : t('Коснитесь сферы, чтобы перебить', 'Tap the sphere to interrupt')
     }
     mode()
@@ -492,18 +518,26 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     get('Mode').setAttribute('aria-expanded', String(open))
   }
 
-  function voiceNote(text = '', keyboard = false) {
+  function voiceNote(text = '', keyboard = false, retryMode = null) {
     keyboardReply = keyboard
+    retry = retryMode
+    startButtons()
     note.textContent = text
     note.hidden = !text
     get('Examples').hidden = !!log.childElementCount || !note.hidden
     if (text && !keyboard) note.scrollIntoView?.({block:'nearest'})
   }
-  function keyboardInput(reason = '') {
+  function keyboardInput(reason = '', retryMode = null) {
+    if (!canListen() && ios && !reason) {
+      reason = t('Браузер не поддерживает распознавание речи. Откройте Pulse в Safari или используйте диктовку.', 'This browser does not support speech recognition. Open Pulse in Safari or use keyboard dictation.')
+    }
     const help = /клавиатур|keyboard/i.test(reason) ? '' : keyboardHelp
-    voiceNote([reason, help, t('Озвучу ответ после отправки.', 'I’ll read the reply aloud when you send.')].filter(Boolean).join(' '), true)
+    voiceNote([reason, help, t('Озвучу ответ после отправки.', 'I’ll read the reply aloud when you send.')].filter(Boolean).join(' '), true, retryMode)
     // On iOS the keyboard can open only during a user gesture. Keep this
     // synchronous on the next tap even if the previous listen failed async.
+    focusInput()
+  }
+  function focusInput() {
     input.focus()
     input.scrollIntoView?.({block:'center'})
   }
@@ -521,7 +555,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     if (phase !== 'idle') stopVoice()
     state('idle')
   }
-  const current = id => !closed && id === revision && sameAccount() && (!viaChat() || !model.current || model.current())
+  const current = id => !closed && view.isConnected && id === revision && sameAccount() && (!viaChat() || !model.current || model.current())
   function unload() {
     const old = model
     model = null
@@ -546,7 +580,11 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   }
   // Android momentarily hides the WebView while the system recogniser or
   // picker is on top. The native host sends gala-lock on a real lock.
-  function hidden() { if (document.hidden && !nativeModel) stop() }
+  function hidden() {
+    if (!document.hidden || (nativeModel && phase === 'listening')) return
+    if (live || retry !== null) voiceNote(t('Разговор завершён. Начните заново, когда будете готовы.', 'Conversation ended. Start again when you’re ready.'))
+    stop()
+  }
   function cleanup() {
     if (closed) return
     closed = true
@@ -662,10 +700,37 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   }
 
   async function answer(text, spoken, id, userInput = true) {
-    if (!current(id) || !text.trim()) return stop()
+    if (!current(id)) return
+    if (document.hidden || !text.trim()) return stop()
     let turn
     try {
-      turn = chat(text, {useModel:!!model, previousAnswer:lastAnswer, quick:userInput ? quick : undefined})
+      let deviceReply
+      if (userInput && routeDevice) {
+        guard(text)
+        const request = new AbortController()
+        try {
+          // A synchronous null/undefined means local. Preserve the initiating
+          // gesture for those commands. A routed request never falls back to
+          // opening an app on the sender, even on failure or cancellation.
+          const result = routeDevice(text.trim(), {signal:request.signal})
+          if (result != null) {
+            clearTimeout(alarmTimer)
+            get('Review')?.remove()
+            controller = request
+            state('routing')
+            deviceReply = await result
+            if (typeof deviceReply !== 'string' || !deviceReply.trim()) throw Error()
+            guard(deviceReply)
+          }
+        } catch {
+          deviceReply = t('Не удалось подтвердить передачу команды. Проверьте Pulse на выбранном устройстве.',
+            'Could not confirm delivery. Check Pulse on the selected device.')
+        } finally {
+          if (controller === request) controller = null
+        }
+        if (!current(id)) return
+      }
+      turn = chat(text, {deviceReply, useModel:!!model, previousAnswer:lastAnswer, quick:userInput ? quick : undefined})
       if (!current(id)) return
     } catch (error) {
       clearTimeout(alarmTimer)
@@ -679,10 +744,8 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       // Appending messages here would reset the scroll position and bury the
       // command card. Keep an explicitly started voice chat listening.
       atBottom = false
-      if (!live || !canAutoListen()) return stop()
-      await pause(300)
-      if (current(id)) hear(id)
-      return
+      if (!live) return stop()
+      return resume(id)
     }
     clearTimeout(alarmTimer)
     get('Review')?.remove()
@@ -738,28 +801,47 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   async function readAloud(text, id) {
     state('speaking')
     let ok = false
-    try { ok = await speak(text) } catch {}
+    try { ok = await speak(text,{keepDialog:live}) } catch {}
     if (!current(id)) return
     if (!ok) {
+      if (live && !document.hidden && canAutoListen()) {
+        voiceNote(t('Звук недоступен. Ответ на экране, разговор продолжается.', 'Sound unavailable. Read the reply on screen. The conversation continues.'))
+        return resume(id)
+      }
       stop()
       voiceNote(narration
         ? t('Звук не запустился. Ответ на экране. Проверьте громкость и нажмите «Озвучить».', 'Sound didn’t start. You can read the reply here. Check the volume and tap Read aloud.')
         : t('Звук не запустился. Проверьте громкость и нажмите «Проверить звук».', 'Sound didn’t start. Check the volume and tap Test sound.'))
       return
     }
-    if (!live || !canAutoListen()) return stop(false)
-    // Avoid feeding the end of the synthesised response into recognition.
-    await pause(300)
-    if (current(id)) hear(id)
+    if (!live) return stop(false)
+    return resume(id)
   }
 
-  async function hear(id) {
-    if (document.hidden || (live && !canAutoListen())) return stop()
+  async function resume(id, quiet = 0) {
+    // Avoid feeding the end of the synthesised response into recognition.
+    if (quiet) state('waiting')
+    await pause(quiet ? 900 : 300)
+    if (!current(id) || !live) return
+    if (document.hidden) return stop()
+    if (!canAutoListen()) {
+      stop()
+      return keyboardInput(t('Браузер ждёт нажатия для следующей реплики.', 'Tap to start the microphone for your next turn.'), true)
+    }
+    // Let the completed turn settle instead of retaining a chain of
+    // promises for the lifetime of a long conversation.
+    void hear(id, true, quiet)
+  }
+
+  async function hear(id, automatic = false, quiet = 0) {
+    if (!current(id)) return
+    if (document.hidden) return stop()
     state('listening')
-    let text
+    let text, receiving = true, hadPartial = false
     try {
       text = await listen(status => {
-        if (!current(id) || phase !== 'listening') return
+        if (!receiving || !current(id) || phase !== 'listening') return
+        if (status.phase === 'partial') hadPartial = true
         view.dataset.recording = status.phase
         if (status.message) get('State').textContent = status.message
         // Partial results are temporary captions only. Never copy them into
@@ -768,13 +850,21 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
         try { guard(caption) } catch { caption = '' }
         partial.textContent = caption.slice(-160)
         partial.hidden = !caption
-      })
+      }, automatic ? 'auto' : live ? 'dialog' : undefined)
     } catch (error) {
       if (!current(id)) return
+      // Only a clearly empty turn may be retried automatically. Never
+      // repeat prompts after denial, an incomplete result or cancellation.
+      if (live && !hadPartial && error?.code === 'no-speech' && quiet < 2 && canAutoListen()) {
+        return resume(id, quiet + 1)
+      }
+      const retryLive = live
       stop()
-      keyboardInput(error.message)
-      if (!error.code && error.message) notify(error.message)
+      keyboardInput(error?.message || t('Не удалось распознать речь.', 'Could not recognize speech.'), retryLive)
+      if (!error?.code && error?.message) notify(error.message)
       return
+    } finally {
+      receiving = false
     }
     if (!current(id)) return
     if (!text?.trim()) {
@@ -790,7 +880,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     if (!canListen()) return keyboardInput()
     voiceNote()
     input.blur()
-    live = continuous && canAutoListen()
+    live = continuous
     if(live)localSpeech?.beginDialog()
     hear(revision)
   }
@@ -853,7 +943,10 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     if (file) connect(file)
   }
   get('Unload').onclick = () => { stop(); unload(); state('idle'); panel(false) }
-  get('Talk').onclick = () => start(false)
+  get('Talk').onclick = () => retry !== null ? focusInput() : start(false)
+  get('Retry').onclick = () => {
+    if (phase === 'idle' && retry !== null) start(retry)
+  }
   get('VoiceSetup').onclick = () => {
     if (closed || phase !== 'idle' || !openVoiceSetup) return
     stop()
@@ -867,12 +960,16 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     readAloud(narration || t('Я на связи. Звук работает.', 'I’m here. Sound is working.'), revision)
   }
   get('Live').onclick = () => {
-    if (!canAutoListen()) return
-    if (window.confirm(t('Начать диалог? После ответа микрофон включится снова. По прямой просьбе могу открыть музыку, камеру или сообщения. Для проверки команд диалог остановится. Чтобы закончить, нажмите «Стоп».', 'Start voice chat? The microphone turns back on after I reply. You can ask me to open music, the camera or Messages. Voice chat pauses for command review. Tap Stop to finish.'))) start(true)
+    if (!current(revision) || document.hidden || !canAutoListen() || phase !== 'idle' || retry !== null) return
+    if (window.confirm(t('После каждого ответа Pulse снова включит микрофон, пока открыт этот экран. Сервис распознавания может обрабатывать голос вне телефона. Не диктуйте секреты. По прямой просьбе можно открыть музыку, камеру или сообщения. Скажите «Стоп» или нажмите «Завершить разговор».', 'Pulse will listen again after each reply while this screen is open. A speech provider may process audio outside your device. Do not speak secrets. You can ask to open music, the camera or Messages. Say “Stop” or tap End conversation.'))) start(true)
   }
   get('Stop').onclick = stop
   get('Cut').onclick = () => start(live)
-  get('Orb').onclick = () => ['loading','listening'].includes(phase) ? stop() : start(live)
+  get('Orb').onclick = () => {
+    if (['loading','listening','waiting','routing'].includes(phase)) return stop()
+    if (phase === 'idle' && retry !== null) return focusInput()
+    start(live)
+  }
   input.onfocus = () => { stop(false); panel(false) }
   input.oninput = () => {
     if (phase !== 'idle') stop()
