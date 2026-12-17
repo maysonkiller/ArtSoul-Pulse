@@ -1,8 +1,12 @@
-# ArtSoul Pulse 0.5
+# ArtSoul Pulse 0.6
 
 A voice assistant prototype for Android, iOS and the web. [Русское руководство](README.md) · [MIT](LICENSE)
 
-[Download Pulse 0.5 for iPhone and Android](https://github.com/maysonkiller/ArtSoul-Pulse/releases/tag/v0.5.0-preview) · [iPhone installation](docs/iphone-install.md#english)
+[Open the installation guide](https://maysonkiller.github.io/ArtSoul-Pulse/?open=install) · [Android APKs and downloads](https://github.com/maysonkiller/ArtSoul-Pulse/releases/tag/v0.6.0-preview) · [iPhone and iPad](docs/iphone-install.md#english) · [TestFlight setup](docs/testflight.md#english)
+
+On iPhone, open the guide in Safari and select **Share → Add to Home Screen → Add**. On Android 11+, download the signed Connected or Offline APK and tap **Install**. Keep Play Protect on. The standalone web edition caches the public interface after a successful load. It doesn't connect to a private inbox. Use the personal hosted edition for ChatGPT queue access, or paste a command locally.
+
+Select **Device check** to inspect available features. Status checks never request permission or access contacts. The optional dictation switch only remembers Pulse's own prompt. System permissions and wake listening are separate. Say “Testing” to check the microphone. The test does not execute what you say.
 
 ## Try it
 
@@ -23,7 +27,7 @@ AlarmKit schedules one fixed instant and Pulse checks the system record before s
 
 ## Choose a build
 
-- [Android 11+](android/README.en.md) has two packages. Offline has no internet permission. System speech providers and external apps can still use their own connections. Test signing keys are disposable. Uninstalling an older copy to switch keys deletes its local data.
+- [Android 11+](android/README.en.md) has two packages. Offline has no internet permission. System speech providers and external apps can still use their own connections. Both 0.6 packages use a shared release certificate and coexist with the 0.5 preview. Uninstalling an older copy deletes its local data.
 - **Pulse Connected** adds optional [ChatGPT plan access](chatgpt-plan/README.md) and a [text reader](reader-tests/README.md) for selected articles in English and Russian Wikipedia and supported Apple and Android help sections. Use the external browser for sign-in. A single approved prompt can use your own allowance or credits. ChatGPT history and personal Dot conversations are separate. The model cannot issue device commands. Live sign-in and usage have not been tested.
 - [iOS 17+](ios/README.en.md) includes source for two Siri actions. Build and sign on macOS with Xcode. For supported cross-app commands see [system voice controls](docs/voice-access.md).
 - Web runs on the visible page. Keyboard dictation is a fallback. Only a configured web backend supports the optional authenticated MCP task queue and one-time sharing of selected images.

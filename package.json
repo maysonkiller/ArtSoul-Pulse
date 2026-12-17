@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs && node scripts/validate-artifact.mjs",
-    "test": "npm run build && node tests/core.test.mjs && node tests/site.mjs && node tests/voice.test.mjs && node tests/ui.mjs && node alarm-tests/alarm.test.mjs && node companion-tests/companion.test.mjs && node tests/language-core.mjs && node tests/media-control.mjs && node tests/assistant.mjs && node alarm-tests/english.mjs && node alarm-tests/dates.mjs && node alarm-tests/iphone.mjs && node companion-tests/companion-en.test.mjs",
+    "test": "npm run build && node tests/device.mjs && node tests/static.mjs && node tests/core.test.mjs && node tests/site.mjs && node tests/voice.test.mjs && node tests/ui.mjs && node alarm-tests/alarm.test.mjs && node companion-tests/companion.test.mjs && node tests/language-core.mjs && node tests/media-control.mjs && node tests/assistant.mjs && node alarm-tests/english.mjs && node alarm-tests/dates.mjs && node alarm-tests/iphone.mjs && node companion-tests/companion-en.test.mjs",
     "dev": "node scripts/local.mjs",
     "build:inference": "npm --prefix inference run build",
     "test:inference": "npm --prefix inference test",

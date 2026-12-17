@@ -25,3 +25,4 @@ __pycache__/
 *.zip
 .DS_Store
 *.p8
+dist-static/
