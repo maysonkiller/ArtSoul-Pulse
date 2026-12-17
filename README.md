@@ -2,6 +2,8 @@
 
 **Назовите помощника и скажите, что сделать.** Голосовая панель телефона с русским и английским интерфейсом. Прототип для Android, iOS и браузера. [English guide](README.en.md) · [MIT](LICENSE)
 
+[Скачать Pulse 0.5 для iPhone и Android](https://github.com/maysonkiller/ArtSoul-Pulse/releases/tag/v0.5.0-preview) · [Установка на iPhone](docs/iphone-install.md)
+
 <p align="center">
   <img src="docs/home.png" alt="Команды на главной" width="31%">
   <img src="docs/talk.png" alt="Голосовой собеседник Искра" width="31%">

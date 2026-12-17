@@ -2,6 +2,8 @@
 
 A voice assistant prototype for Android, iOS and the web. [Русское руководство](README.md) · [MIT](LICENSE)
 
+[Download Pulse 0.5 for iPhone and Android](https://github.com/maysonkiller/ArtSoul-Pulse/releases/tag/v0.5.0-preview) · [iPhone installation](docs/iphone-install.md#english)
+
 ## Try it
 
 1. Open **Settings**. Pulse selects Russian or English from the device or browser preferences and falls back to English. Choose a wake name such as Luna, or leave it blank for Iskra.
