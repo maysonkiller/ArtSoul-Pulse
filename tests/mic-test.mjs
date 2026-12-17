@@ -133,3 +133,30 @@ test('permission refusal and unsupported recorder keep raw errors private',async
   assert.match(el('State').textContent,/Safari/)
   assert.deepEqual(log,['reset','request'])
 })
+
+test('Web Audio probe caps PCM at 5 seconds and discards an interrupted turn', async t=>{
+  const {el,w,blobs,log,hide,timers} = setup(t)
+  delete w.MediaRecorder
+  let node
+  w.AudioContext=class {
+    sampleRate=16000
+    async resume(){}
+    async close(){}
+    createMediaStreamSource(){return {connect(){},disconnect(){}}}
+    createScriptProcessor(){return node={connect(){},disconnect(){}}}
+  }
+  const sound=()=>node.onaudioprocess({inputBuffer:{getChannelData:()=>new Float32Array(81000).fill(.25)}})
+  await el('Record').onclick()
+  sound()
+  timers.get(5000)()
+  assert.equal(blobs[0].type,'audio/wav')
+  assert.equal(blobs[0].size,160044)
+  assert.equal(node.onaudioprocess,null)
+  el('Erase').click()
+  await el('Record').onclick()
+  sound()
+  hide()
+  assert.equal(node.onaudioprocess,null)
+  assert.equal(blobs.length,1)
+  assert.equal(log.filter(v=>v==='release').length,2)
+})
