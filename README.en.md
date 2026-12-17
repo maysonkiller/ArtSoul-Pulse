@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.4
+# ArtSoul Pulse 0.5
 
 A voice assistant prototype for Android, iOS and the web. [Русское руководство](README.md) · [MIT](LICENSE)
 
@@ -8,8 +8,14 @@ A voice assistant prototype for Android, iOS and the web. [Русское рук
 2. While Pulse is visible, choose **Listen for my wake name**. Say “Luna”, wait for the reply, then say “Scroll down” within 12 seconds. You can also say “Luna, scroll up”. Say “Stop” to end the session. It also ends on silence, lock, backgrounding or after ten minutes.
 3. Select multiple tracks in **Audio**, then activate wake listening again. Try “Luna, next song”, “Luna, repeat on”, “Luna, previous track” and “Luna, rewind”. System player commands on Android depend on the receiving app. Repeat, shuffle and seek work in the Pulse player. “Show my YouTube recommendations” opens YouTube Home. Pulse cannot read the feed or guarantee automatic playback.
 4. Under **My phrases and dictation language**, map up to 16 local phrases to specific playback or scroll actions. Save the phrase without the name. You can use device-language dictation even when the interface is English, subject to your speech provider. Background service commands stay in Russian or English. Local preferences are separate from the encrypted journal.
-5. Try “Wake me up at seven AM” and “How much time is left?” Confirm the date before handing off to Android Clock. Check the switch and sound in Clock. On iPhone and the web, set the actual alarm separately.
+5. Try “Wake me up at seven AM” and “How much time is left?” Confirm the date before handing off to Android Clock. Check the switch and sound in Clock. On iOS 26+, a signed build uses AlarmKit after explicit review. In Safari, configure the [Pulse Alarm shortcut](docs/iphone-alarm-shortcut.md) once and check the result in Clock.
 6. Try an ordinary conversation. Basic mode uses short scripts. Free-form chat needs a supported browser model, a [local GGUF file](inference/README.md) or an eligible ChatGPT account in Pulse Connected.
+
+## Wake up on the right date
+
+Say “Set an alarm for 5 AM tomorrow”. On December 17, 2026 at 21:30 the target is December 18, 2026 at 05:00 with 7 hours and 30 minutes remaining. At 04:55 on December 17 the same request means 24 hours and 5 minutes. Phone-local calendar dates and elapsed seconds are computed separately. Reviewing a chat card after midnight keeps its original date. Explicit dates can use YYYY-MM-DD HH:mm.
+
+AlarmKit schedules one fixed instant and Pulse checks the system record before showing success. The Clock shortcut only receives HH:mm and is offered for the next unambiguous occurrence. Browser previews by themselves never schedule an alarm. Test your own device with a backup alarm before relying on it.
 
 ## Choose a build
 

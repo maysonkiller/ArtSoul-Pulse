@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.4 for Android
+# ArtSoul Pulse 0.5 for Android
 
 These test builds require Android 11 or later, a current Android System WebView and a device screen lock. Check the APK checksum and use fictional test data first.
 

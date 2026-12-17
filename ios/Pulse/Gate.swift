@@ -11,7 +11,13 @@ final class Gate: UIViewController {
     private var context: LAContext?
     private var web: WKWebView?
     private var ready = false
-    private let handlers = ["pickPhone", "pulseListen", "pulseStopListening"]
+    private let alarmStore = pulseAlarmStore()
+    private var alarmReview: PulseAlarmRequest?
+    private var afterAlarmPrompt: (() -> Void)?
+    private var handlers: [String] {
+        ["pickPhone", "pulseListen", "pulseStopListening"] +
+            (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms"])
+    }
     private let speech = VoiceInput()
     private var voiceTurn: VoiceTurn?
     private var pendingVoiceReset = false
@@ -99,6 +105,9 @@ final class Gate: UIViewController {
 
     func becameActive() {
         speech.becameActive()
+        let resumeAlarm = afterAlarmPrompt
+        afterAlarmPrompt = nil
+        resumeAlarm?()
         if pendingVoiceReset { finishVoice("") }
         deliverSuggestion()
     }
@@ -107,6 +116,8 @@ final class Gate: UIViewController {
         context?.invalidate()
         context = nil
         ready = false
+        alarmReview = nil
+        afterAlarmPrompt = nil
         cancelVoice()
         let cancelDialog = confirm
         confirm = nil
@@ -133,7 +144,8 @@ final class Gate: UIViewController {
         let script = """
         Object.defineProperties(window, {
             PulseIOSLanguage: { value: '\(language)' },
-            PulseIOSVoiceTurns: { value: true }
+            PulseIOSVoiceTurns: { value: true },
+            PulseIOSAlarmKit: { value: \(alarmStore != nil) }
         });
         """
         config.userContentController.addUserScript(WKUserScript(
@@ -158,7 +170,7 @@ final class Gate: UIViewController {
     }
 
     func deliverSuggestion() {
-        guard active, ready, let web, web.url == Assets.entry, let item = Inbox.shared.take() else { return }
+        guard alarmReview == nil, active, ready, let web, web.url == Assets.entry, let item = Inbox.shared.take() else { return }
         switch item {
         case .review(let text):
             send("gala-input", value: text)
@@ -239,6 +251,7 @@ extension Gate: WKNavigationDelegate {
         guard web === browser, let url = action.request.url else { decisionHandler(.cancel); return }
         if url == Assets.entry, action.targetFrame?.isMainFrame == true {
             // A language change may reload the same URL. Stop the old turn first.
+            guard alarmReview == nil else { decisionHandler(.cancel); return }
             cancelVoice()
             ready = false
             browser.isHidden = true
@@ -277,6 +290,14 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard ready, message.frameInfo.isMainFrame, let browser = web,
               message.webView === browser, browser.url == Assets.entry else { return }
+        if message.name == "pulseSetAlarm" {
+            if let request = PulseAlarmRequest(body: message.body) { reviewAlarm(request) }
+            return
+        }
+        if message.name == "pulseShowAlarms" {
+            if message.body is NSNull { showAlarms() }
+            return
+        }
         if message.name == "pulseStopListening" {
             if voiceTurn?.acceptsStop(message.body) == true { cancelVoice() }
             return
@@ -406,5 +427,137 @@ extension Gate: WKDownloadDelegate, UIDocumentPickerDelegate {
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         if controller === framePicker { clearExport() }
+    }
+}
+
+private extension Gate {
+    /// An AlarmKit permission sheet can make the scene inactive. Wait for
+    /// sceneDidBecomeActive before saving or delivering the result. Entering the
+    /// background destroys the session and drops any pending approval.
+    func withAlarmSession(_ request: PulseAlarmRequest, _ perform: @escaping (Gate) -> Void) {
+        guard ready, alarmReview == request, web?.url == Assets.entry else { return }
+        guard active else {
+            afterAlarmPrompt = { [weak self] in self?.withAlarmSession(request, perform) }
+            return
+        }
+        perform(self)
+    }
+
+    func finishAlarm(_ request: PulseAlarmRequest, _ result: PulseAlarmRequest.Result) {
+        withAlarmSession(request) { gate in
+            gate.alarmReview = nil
+            gate.afterAlarmPrompt = nil
+            gate.send("pulse-alarm", value: request.detail(result))
+        }
+    }
+
+    func reviewAlarm(_ request: PulseAlarmRequest) {
+        guard let alarmStore, active, presentedViewController == nil,
+              alarmReview == nil, confirm == nil else {
+            if alarmReview?.id != request.id { send("pulse-alarm", value: request.detail(.failed)) }
+            return
+        }
+        guard request.current() else {
+            send("pulse-alarm", value: request.detail(.stale))
+            return
+        }
+        cancelVoice()
+        alarmReview = request
+        let question = UIAlertController(
+            title: String(localized: "Set a one-time Pulse alarm?"),
+            message: PulseAlarmRequest.label(request.date, zone: request.zone),
+            preferredStyle: .alert
+        )
+        question.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) {
+            [weak self] _ in self?.finishAlarm(request, .cancelled)
+        })
+        question.addAction(UIAlertAction(title: String(localized: "Set alarm"), style: .default) {
+            [weak self] _ in
+            guard let self, self.alarmReview == request else { return }
+            self.afterDismissal { gate in
+                guard gate.alarmReview == request else { return }
+                guard gate.active, request.current() else { gate.finishAlarm(request, .stale); return }
+                Task { @MainActor [weak gate] in
+                    guard let gate, gate.active, gate.alarmReview == request else {
+                        gate?.finishAlarm(request, .cancelled)
+                        return
+                    }
+                    do {
+                        guard try await alarmStore.authorize() else {
+                            gate.finishAlarm(request, .denied)
+                            return
+                        }
+                        gate.withAlarmSession(request) { owner in
+                            owner.saveAlarm(request, using: alarmStore)
+                        }
+                    } catch { gate.finishAlarm(request, .failed) }
+                }
+            }
+        })
+        present(question, animated: true)
+    }
+
+    func saveAlarm(_ request: PulseAlarmRequest, using store: any PulseAlarmStore) {
+        Task { @MainActor [weak self] in
+            guard let self, self.alarmReview == request else { return }
+            do {
+                let result = try await store.scheduleOnce(request) {
+                    self.active && self.ready && self.alarmReview == request && request.current()
+                }
+                self.finishAlarm(request, result)
+            } catch { self.finishAlarm(request, .failed) }
+        }
+    }
+
+    /// The caller is a native alert action. Finish the current dismissal before
+    /// presenting another controller. An old controller may never act on a new page.
+    func afterDismissal(_ next: @escaping (Gate) -> Void) {
+        let resume: () -> Void = { [weak self, weak browser = web] in
+            guard let self, let browser, self.ready, self.web === browser else { return }
+            next(self)
+        }
+        if presentedViewController == nil { resume() }
+        else { dismiss(animated: false, completion: resume) }
+    }
+
+    func showAlarms() {
+        guard let alarmStore, active, presentedViewController == nil, alarmReview == nil else { return }
+        cancelVoice()
+        let sheet = UIAlertController(title: String(localized: "Pulse alarms"), message: nil, preferredStyle: .alert)
+        do {
+            // Merely opening the list must not request authorization.
+            let records = try alarmStore.pending()
+            sheet.message = records.isEmpty ? String(localized: "No upcoming Pulse alarms.")
+                : String(localized: "Select an alarm to review before removing it.")
+            for record in records {
+                let label = PulseAlarmRequest.label(record.date).replacingOccurrences(of: "\n", with: " · ")
+                sheet.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+                    self?.afterDismissal { $0.confirmRemoval(record) }
+                })
+            }
+        } catch { sheet.message = String(localized: "Unable to check Pulse alarms. Review access in Settings.") }
+        sheet.addAction(UIAlertAction(title: String(localized: "Close"), style: .cancel))
+        present(sheet, animated: true)
+    }
+
+    func confirmRemoval(_ selection: PulseAlarmRecord) {
+        guard let alarmStore, active, presentedViewController == nil, alarmReview == nil else { return }
+        let question = UIAlertController(title: String(localized: "Remove this Pulse alarm?"),
+                                          message: PulseAlarmRequest.label(selection.date), preferredStyle: .alert)
+        question.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        question.addAction(UIAlertAction(title: String(localized: "Remove alarm"), style: .destructive) {
+            [weak self] _ in
+            self?.afterDismissal { gate in
+                guard gate.active else { return }
+                let removed = (try? alarmStore.cancelIfPending(selection)) == true
+                if removed { gate.send("pulse-alarm-removed", value: ["at": selection.milliseconds]) }
+                let message = removed ? String(localized: "Pulse alarm removed.")
+                    : String(localized: "Could not verify removal. Check Pulse alarms again.")
+                let outcome = UIAlertController(title: message, message: nil, preferredStyle: .alert)
+                outcome.addAction(UIAlertAction(title: String(localized: "Close"), style: .cancel))
+                gate.present(outcome, animated: true)
+            }
+        })
+        present(question, animated: true)
     }
 }

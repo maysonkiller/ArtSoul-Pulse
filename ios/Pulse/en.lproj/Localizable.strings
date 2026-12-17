@@ -29,3 +29,16 @@
 "Unlock Pulse and tap the microphone to speak with Iskra." = "Unlock Pulse and tap the microphone to speak with Iskra.";
 "Prepare a Task" = "Prepare a Task";
 "Open Iskra" = "Open Iskra";
+"Pulse alarm" = "Pulse alarm";
+"Stop" = "Stop";
+"Set a one-time Pulse alarm?" = "Set a one-time Pulse alarm?";
+"Set alarm" = "Set alarm";
+"Pulse alarms" = "Pulse alarms";
+"No upcoming Pulse alarms." = "No upcoming Pulse alarms.";
+"Select an alarm to review before removing it." = "Select an alarm to review before removing it.";
+"Unable to check Pulse alarms. Review access in Settings." = "Unable to check Pulse alarms. Review access in Settings.";
+"Close" = "Close";
+"Remove this Pulse alarm?" = "Remove this Pulse alarm?";
+"Remove alarm" = "Remove alarm";
+"Pulse alarm removed." = "Pulse alarm removed.";
+"Could not verify removal. Check Pulse alarms again." = "Could not verify removal. Check Pulse alarms again.";

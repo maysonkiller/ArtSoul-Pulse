@@ -3,7 +3,7 @@ import {phraseMarkup,bindPhrases} from './phrases.js'
 import {quick,createStandby} from './controls.js'
 import {createPlanModel,planStatus} from './plan.js'
 import {readerAllowed,labels,validate,interpret,href,uuid7,screenFor,guard} from './core.js'
-import {mountAlarm} from './alarm.js'
+import {mountAlarm,anchorAlarm,alarmFromLink} from './alarm.js'
 import {mountCompanion} from './companion.js'
 import {createVoice} from './voice.js'
 import {icon as i,escape as e,wave} from './ui.js'
@@ -240,7 +240,7 @@ function execute(text,fromVoice=false){
   if(/^(?:назад|вернись назад|вернись|go back|back)$/.test(cmd))return home()
   const immediate=quick(raw)
   if(immediate)return respond(immediate,false)
-  if(section==='alarm'&&/^(?:передай (?:будильник )?в часы|покажи подтверждение|сколько (?:мне )?(?:осталось )?(?:спать|времени|до будильника|времени до будильника)|how (?:long can i sleep|much (?:time|sleep) (?:is left|do i have))|time left|send (?:it |alarm )?to (?:the )?clock(?: app)?|show confirmation)$/.test(cmd)){
+  if(section==='alarm'&&/^(?:передай (?:будильник )?в часы|установи в (?:айфоне|ios)|поставь в (?:айфоне|ios)|установи будильник|set ios alarm|покажи подтверждение|сколько (?:мне )?(?:осталось )?(?:спать|времени|до будильника|времени до будильника)|how (?:long can i sleep|much (?:time|sleep) (?:is left|do i have))|time left|send (?:it |alarm )?to (?:the )?clock(?: app)?|show confirmation)$/.test(cmd)){
    const read=/^(?:сколько|how|time)/.test(cmd)
    if(!read)standby.stop()
    return respond(read?cleanup.read():cleanup.requestReview(),fromVoice)
@@ -277,6 +277,13 @@ function execute(text,fromVoice=false){
    return
   }
   route(task.kind,task.value,fromVoice)
+  // Only an explicit local set request may bring up the native confirmation.
+  // URLs, inbox previews, assistant replies and structured tasks stay previews.
+  if(task.kind==='alarm'&&task.value&&window.PulseIOSAlarmKit===true&&
+      /^(?:(?:поставь|установи|заведи|создай) (?:мне )?будильник|разбуди меня|set (?:me )?(?:an? )?alarm|wake me up) /.test(cmd)){
+    standby.stop()
+    cleanup.requestReview()
+  }
   if(labels[task.kind]&&task.kind!=='alarm')say(labels[task.kind]+tr('. Проверьте действие на экране.','. Review the action on screen.'))
  }catch(err){respond(err.message,fromVoice&&speakEnabled)}
 }
@@ -318,7 +325,7 @@ function route(kind,value='',fromVoice=false){
  }
  if(kind==='alarm'){
   render('','alarm')
-  cleanup=mountAlarm(main,value,{back:home,notify,say:fromVoice?text=>voiceReply=voice.speak(text):say})
+  cleanup=mountAlarm(main,value,{back:home,notify,requestID:uuid7,say:fromVoice?text=>voiceReply=voice.speak(text):say})
   return
  }
  if(kind==='contact'&&value.length>60)value=''
@@ -525,7 +532,7 @@ function settings(){
  'Your passphrase and PIN protect local history. There is no recovery. Clearing app data removes history. A file picker may preserve this screen for one minute. Use device lock.')+'</p>'+
  (native?'':'<p>'+tr('Аккаунт ChatGPT защищает очередь отдельно. Задачи доступны 30 минут. При принятии или отклонении текст удаляется. Снимок доступен до 10 минут. Просроченные данные очищаются при следующем действии.',
  'Your ChatGPT account protects the queue separately. Tasks expire after 30 minutes. Receiving or dismissing a task deletes its text. Image access expires after 10 minutes. Expired data is cleared on later activity.')+'</p>')+
- '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.4</p>','shield')
+ '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.5</p>','shield')
  $('#language').value=preference
  $('#assistantName').value=assistantName()===defaultName?'':assistantName()
  $('#assistantPrefs').onsubmit=event=>{
@@ -604,7 +611,8 @@ function inbox(){
 }
 function proposal(t){
  const clean=validate(t.kind,t.value)
- render(back()+title(t.kind)+tr('<p>Из ChatGPT · ','<p>From ChatGPT · ')+date(t.created)+'</p><div class="card task">'+e(t.value||labels[t.kind])+tr('</div><p>Принять в Pulse для проверки? Внешнее действие потребует отдельного подтверждения.</p>','</div><p>Accept for review? External actions require a separate confirmation.</p>')+btn('receive',tr('Принять','Accept'),'primary')+btn('reject',tr('Отклонить','Decline')),'inbox')
+ if(t.kind==='alarm')clean.value=anchorAlarm(clean.value,t.created)
+ render(back()+title(t.kind)+tr('<p>Из ChatGPT · ','<p>From ChatGPT · ')+date(t.created)+'</p><div class="card task">'+e(clean.value||labels[t.kind])+tr('</div><p>Принять в Pulse для проверки? Внешнее действие потребует отдельного подтверждения.</p>','</div><p>Accept for review? External actions require a separate confirmation.</p>')+btn('receive',tr('Принять','Accept'),'primary')+btn('reject',tr('Отклонить','Decline')),'inbox')
  const resolve=async status=>{
   const stamp=epoch
   await api('resolve',{id:t.id,status})
@@ -654,7 +662,8 @@ function launch(){
  if(key==='inbox')return inbox()
  if(key==='voice')return examples()
  if(key==='settings')return settings()
- if(actions.includes(key)||key==='companion'||key==='alarm')return route(key)
+ if(key==='alarm')return route('alarm',alarmFromLink(current.searchParams))
+ if(actions.includes(key)||key==='companion')return route(key)
  home()
 }
 window.addEventListener('hashchange',()=>{if(vault&&location.hash)launch()})

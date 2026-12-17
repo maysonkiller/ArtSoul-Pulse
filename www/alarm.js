@@ -71,10 +71,45 @@ function interval(mins) {
   return '+' + mins
 }
 
+const monthsRU = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ')
+const monthsEN = 'january february march april may june july august september october november december'.split(' ')
+
+// Use a date as a calendar-day index only. The alarm itself is always built
+// from local components on the phone, never parsed as a UTC timestamp.
+function calendarDay(iso) {
+  const [year,month,day] = iso.split('-').map(Number)
+  const index = Date.UTC(year, month - 1, day)
+  if (year < 1000 || !Number.isFinite(index) || new Date(index).toISOString().slice(0,10) !== iso)
+    fail(t('Проверьте число, месяц и год.', 'Check the day, month and year.'))
+  return index
+}
+
+function calendarRequest(input, english) {
+  // Only accept complete, unambiguous dates. Never infer a missing year or
+  // pass free-form dates to Date.parse, which varies among platforms.
+  const iso = /(?:^| )(?:(?:на|on|for) )?(\d{4})-(\d{2})-(\d{2})(?= |$)/.exec(input)
+  const written = english
+    ? /(?:^| )(?:(?:on|for) )?(?:(\d{1,2})(?:st|nd|rd|th)? (?:of )?([a-z]+)|([a-z]+) (\d{1,2})(?:st|nd|rd|th)?) (\d{4})(?= |$)/.exec(input)
+    : /(?:^| )(?:на )?(\d{1,2})(?: ([а-я]+) |\.(\d{1,2})\.)(\d{4})(?: (?:года|г\.?))?(?= |$)/.exec(input)
+  const part = iso || written
+  if (!part) return {body:input, date:''}
+  const [year,month,day] = iso ? iso.slice(1).map(Number) : english
+    ? [+written[5], monthsEN.indexOf(written[2] || written[3]) + 1, +(written[1] || written[4])]
+    : [+written[4], written[3] ? +written[3] : monthsRU.indexOf(written[2]) + 1, +written[1]]
+  const date = year + '-' + two(month) + '-' + two(day)
+  calendarDay(date)
+  const before = input.slice(0,part.index).trim(), after = input.slice(part.index + part[0].length).trim()
+  // Never combine two unrelated clock fragments either side of a date.
+  if (before && after) fail()
+  return {body:before || after, date:date + ' '}
+}
+
 function absolute(input) {
-  let day = '', period = ''
+  const {body,date} = calendarRequest(input,false)
+  let day = date, period = ''
   const words = []
-  for (const word of input.replace(/^(?:на|во?|к) /, '').split(' ')) {
+  const text = body.replace(/(^| )на (завтра|сегодня)(?= |$)/g, '$1$2')
+  for (const word of text.replace(/^(?:на|во?|к) /, '').split(' ')) {
     if (word === 'завтра' || word === 'сегодня') {
       if (day) fail()
       day = word === 'завтра' ? 'tomorrow ' : 'today '
@@ -177,10 +212,12 @@ function englishDuration(text) {
   return interval(hours * 60 + minutes)
 }
 
-function englishTime(text) {
-  let day = '', period = ''
+function englishTime(input) {
+  const {body,date} = calendarRequest(input,true)
+  let day = date, period = ''
   const words = []
-  text = text.replace(/\bin the (morning|afternoon|evening)\b/g, '$1')
+  const text = body.replace(/\b(?:for|on) (tomorrow|today)\b/g, '$1')
+    .replace(/\bin the (morning|afternoon|evening)\b/g, '$1')
     .replace(/\bthis (morning|afternoon|evening)\b/g, 'today $1')
     .replace(/\bat night\b/g, 'night')
   for (const word of text.split(' ')) {
@@ -230,6 +267,7 @@ function englishAlarm(input) {
   const phrase = input.replace(/’/g, "'").replace(/([a-z])-([a-z])/g, '$1 $2')
     .replace(/(\d)([ap])(?=\.? ?m\b)/g, '$1 $2').replace(/\b([ap])\.? ?m\b\.?/g, '$1m')
     .replace(/^please /, '').replace(/ please$/, '').replace(/^(?:can|could|would) you (?:please )?/, '')
+    .replace(/^(?:for )?(today|tomorrow) ((?:set|create|add|wake|alarm) .+)$/, '$2 $1')
   const action = /^(?:(?:(?:set|create|add|start|open|show|change|move|turn on)(?: up)? (?:me )?)?(?:(?:a|an|the|my) )?(?:wake up )?alarm(?: clock)?(?: for me)?|wake me(?: up)?|wake up(?: me)?|i (?:want|need) to (?:wake|get) up|how (?:long (?:can i sleep|do i have|left)|much (?:sleep(?: can i get| do i have)?|time(?: is left| do i have)?))(?: (?:until|before|till) (?:my |the )?alarm)?|how long (?:until|till|before)(?: (?:my |the )?alarm)?)(?=[ :]|$)[ :]*/.exec(phrase)
   const request = phrase.slice(action?.[0].length || 0)
   if (action && !request) {
@@ -245,14 +283,15 @@ function englishAlarm(input) {
   if (action && / (?:hours?|minutes?|hrs?|mins?)$/.test(text)) return englishDuration(text)
   if (action) return englishTime(text)
   // Allow isolated dictated times, without capturing notes, calls or negated commands.
-  if (!/^(?:at |today |tomorrow |tonight |half past |(?:a )?quarter |noon$|midnight$)| (?:am|pm|morning|afternoon|evening|tonight|today|tomorrow|o'clock)$/.test(text)) return null
+  if (!/^(?:at |today |tomorrow |tonight |half past |(?:a )?quarter |noon$|midnight$)| (?:am|pm|morning|afternoon|evening|tonight|today|tomorrow|o'clock)$|\d{4}(?:-| |$)/.test(text)) return null
   try { return englishTime(text) } catch { return null }
 }
 
 export function validateAlarm(value) {
   if (typeof value !== 'string' || (value !== '' &&
-      !/^(?:(?:today|tomorrow) )?(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) &&
+      !/^(?:(?:today|tomorrow|\d{4}-\d{2}-\d{2}) )?(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) &&
       !(/^\+[1-9]\d{0,3}$/.test(value) && Number(value) <= 1439))) fail()
+  if (/^\d{4}-/.test(value)) calendarDay(value.slice(0,10))
   return value
 }
 
@@ -265,6 +304,8 @@ export function parseAlarm(text) {
     phrase = phrase.replace(/^(?:искра|точка|гала|галя|gala|galya|пожалуйста|(?:(?:в|через|с помощью) (?:приложени[ея] )?)?[«"]?(?:пульс[ае]?|pulse)[»"]?)[ :—-]+(?:и )?/, '')
   }
   phrase = phrase.replace(/ пожалуйста(?= |$)/g, '')
+    .replace(/^(?:на )?(завтра|сегодня) ((?:поставь|заведи|установи|разбуди|будильник) .+)$/, '$2 $1')
+    .replace(/^((?:поставь|заведи|установи)(?: мне)?) (?:на )?(завтра|сегодня) будильник /, '$1 будильник $2 ')
   if (/[a-z]/.test(phrase) && !/[а-я]/.test(phrase)) {
     const value = englishAlarm(phrase)
     return value == null ? null : {kind:'alarm', value: validateAlarm(value)}
@@ -275,7 +316,7 @@ export function parseAlarm(text) {
     if (!phrase && action[0].startsWith('сколько')) fail(missingTime)
   } else if (!phrase.startsWith('через ')) {
     const time = phrase.replace(/^(?:поставь|заведи|установи) (?:мне )?(?=на |в )/, '')
-    if (!/^(?:(?:во? |на )?\d{1,2}:\d{2}|.+ (?:утра|вечера|ночи|дня))$/.test(time)) return null
+    if (!/^(?:(?:во? |на )?\d{1,2}:\d{2}|.+ (?:утра|вечера|ночи|дня))$|(?:^| )(?:завтра|сегодня)(?: |$)|\d{4}(?:-| |$)/.test(time)) return null
     // Time alone can be dictated in the alarm editor. Let other intents
     // containing a time of day (e.g. notes) fall through without changes.
     try { return {kind:'alarm', value: validateAlarm(absolute(time))} }
@@ -302,6 +343,7 @@ function repeatedHour(target) {
 
 export function resolveAlarm(value, now = new Date()) {
   validateAlarm(value)
+  const fixed = /^\d{4}-/.test(value) ? value.slice(0,10) : ''
   let target
   if (value.startsWith('+')) {
     // AlarmClock accepts whole minutes. Round up so we never cut the requested sleep short.
@@ -311,7 +353,9 @@ export function resolveAlarm(value, now = new Date()) {
     const [hour, minute] = time.split(':').map(Number)
     const passed = time <= localClock(now)
     if (value.startsWith('today') && passed) fail(t('Это время сегодня уже прошло. Выберите более позднее время или завтра.', 'That time has already passed today. Choose a later time or select tomorrow.'))
-    const offset = Number(passed || value.startsWith('tomorrow'))
+    const offset = fixed ? (calendarDay(fixed) - localDay(now)) / 86400000 : Number(passed || value.startsWith('tomorrow'))
+    if (fixed && (offset < 0 || (!offset && passed)))
+      fail(t('Эта дата или время уже прошли. Укажите будущий момент.', 'That date or time has passed. Choose a future time.'))
     target = localDate(now, offset, hour, minute)
     // Date silently moves nonexistent local times into the next hour on spring-forward days.
     if (localClock(target) !== time || localDay(target) !== localDay(now) + offset * 86400000)
@@ -323,7 +367,7 @@ export function resolveAlarm(value, now = new Date()) {
   const manual = repeated ? t('При переводе часов это время повторится дважды. Проверьте нужный час вручную.', 'This time occurs twice when the clocks move back. Check the hour manually.')
     : days !== Number(time <= localClock(now)) ? t('Для этой даты укажите день вручную в «Часах».', 'Choose the day manually in the Clock app for this date.')
     : ''
-  return {target, time, days, manual, shift:target.getTimezoneOffset() !== now.getTimezoneOffset()}
+  return {target, time, days, fixed, repeated, manual, shift:target.getTimezoneOffset() !== now.getTimezoneOffset()}
 }
 
 function units(n, forms, unit) {
@@ -340,15 +384,57 @@ export function sleepDuration(ms) {
   return {digits:clock(h,m) + ':' + two(s), spoken}
 }
 
-export function mountAlarm(root, value, {back,notify,say}) {
+// Resolve the relative calendar day using the local time at message creation.
+// A queued request read after midnight must not jump to the following day.
+function isoDay(d) {
+  return [d.getFullYear(),two(d.getMonth()+1),two(d.getDate())].join('-')
+}
+export function anchorAlarm(value,created) {
+  validateAlarm(value)
+  if(!/^(?:today|tomorrow) /.test(value))return value
+  const base=new Date(created)
+  if(!Number.isFinite(+base))fail()
+  base.setHours(12,0,0,0)
+  if(value.startsWith('tomorrow'))base.setDate(base.getDate()+1)
+  return validateAlarm(isoDay(base)+' '+value.slice(-5))
+}
+export function shortcutFor(target,now=new Date()) {
+  // Apple Clock's Create Alarm action receives a time of day, not a calendar date.
+  if(!(target instanceof Date)||!Number.isFinite(+target)||+target-now<60000||+target%60000!==0)return ''
+  try {
+    const next=resolveAlarm(localClock(target),now)
+    if(next.repeated||next.manual||+next.target!==+target)return ''
+    return 'shortcuts://run-shortcut?name=Pulse%20Alarm&input=text&text='+encodeURIComponent(next.time)
+  } catch {return ''}
+}
+export function alarmFromLink(query) {
+  if(!query.has('date')&&!query.has('time'))return ''
+  const date=query.get('date'),time=query.get('time')
+  if(query.getAll('date').length!==1||query.getAll('time').length!==1||
+     !/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^\d{2}:\d{2}$/.test(time))return null
+  try{return validateAlarm(date+' '+time)}catch{return null}
+}
+function isAppleWeb() {
+  const nav=window.navigator
+  return !window.webkit?.messageHandlers?.pickPhone &&
+    (/iPhone|iPad|iPod/.test(nav?.userAgent||'') || (nav?.platform==='MacIntel'&&nav.maxTouchPoints>1))
+}
+
+export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.randomUUID()}) {
   const bridge = window.PulseAndroid
   const android = typeof bridge?.setAlarm === 'function'
+  const native = window.webkit?.messageHandlers
+  const kit = !android && window.PulseIOSAlarmKit===true && !!native?.pulseSetAlarm?.postMessage
+  const safari = !kit && !android && isAppleWeb()
   const panel = document.createElement('section')
   panel.className = 'sleep'
   panel.innerHTML = `
-    <button type="button" class="quiet" id="alarm-back">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg> ${t('Назад', 'Back')}
-    </button>
+    <div class="alarm-bar">
+      <button type="button" class="quiet" id="alarm-back">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg> ${t('Назад', 'Back')}
+      </button>
+      <button type="button" class="quiet" id="alarm-list" hidden>${t('Будильники Pulse','Pulse alarms')}</button>
+    </div>
     <h1>${t('Будильник', 'Alarm')}</h1>
     <div class="sleep-face">
       <svg viewBox="0 0 260 40" fill="none" aria-hidden="true">
@@ -363,24 +449,56 @@ export function mountAlarm(root, value, {back,notify,say}) {
     </div>
     <div class="sleep-fields">
       <label>${t('Подъём в', 'Wake-up time')}<input id="alarm-time" type="time" required step="60" lang="${lang}"></label>
-      <label>${t('День', 'Day')}<select id="alarm-day"><option value="">${t('Ближайший', 'Next')}</option><option value="today ">${t('Сегодня', 'Today')}</option><option value="tomorrow ">${t('Завтра', 'Tomorrow')}</option></select></label>
+      <label>${t('День', 'Day')}<select id="alarm-day"><option value="">${t('Ближайший', 'Next')}</option><option value="today ">${t('Сегодня', 'Today')}</option><option value="tomorrow ">${t('Завтра', 'Tomorrow')}</option><option value="date">${t('Дата…','Pick a date…')}</option></select></label>
     </div>
+    <label id="alarm-calendar-row" hidden>${t('Дата подъёма','Wake-up date')}<input type="date" id="alarm-calendar" lang="${lang}"></label>
     <div class="sleep-offsets" aria-label="${t('Сколько спать', 'Hours of sleep')}">${[6,7,8,9].map(n => '<button data-hours="' + n + '" type="button">+'+n+' '+t('ч','h')+'</button>').join('')}</div>
     <p id="sleep-note" class="fine"></p>
     <p id="sleep-error" class="warning" role="alert" hidden></p>
-    <button type="button" class="primary" id="alarm-set" hidden>${t('Передать в «Часы»', 'Send to Clock')}</button>
+    <p id="alarm-state" class="fine" role="status" hidden></p>
+    <button type="button" class="primary" id="alarm-set" hidden></button>
     <p class="fine" id="alarm-help"></p>
-    <p class="fine">${t('Скажите «Разбуди меня в семь утра» или «Будильник через восемь часов».', 'Say “Wake me up at seven in the morning” or “Set an alarm in eight hours”.')}</p>`
+    <details id="shortcut-setup" hidden>
+      <summary>${t('Как настроить Pulse Alarm на iPhone','Set up Pulse Alarm on iPhone')}</summary>
+      <ol>
+        <li>${t('В «Быстрых командах» нажмите + и назовите новую команду Pulse Alarm.','In Shortcuts, tap + and name the new shortcut Pulse Alarm.')}</li>
+        <li>${t('Добавьте «Показать оповещение». Вставьте в текст «Входные данные команды» и оставьте кнопку отмены.','Add Show Alert, insert Shortcut Input in the message and keep the Cancel button.')}</li>
+        <li>${t('Добавьте действие «Часов» для создания будильника. В поле времени выберите «Входные данные команды». Отключите повтор.','Add Create Alarm from Clock. Set the time to Shortcut Input and choose no repeat.')}</li>
+        <li>${t('Вернитесь в Pulse, проверьте дату и нажмите кнопку передачи. Сверьте результат в «Часах».','Return to Pulse, check the date and run the shortcut. Verify the alarm in Clock.')}</li>
+      </ol>
+    </details>
+    <p class="fine">${t('Скажите «Поставь будильник на пять утра на завтра» или «Сколько осталось спать?».', 'Say “Set an alarm for 5 AM tomorrow” or “How long can I sleep?”')}</p>`
   root.replaceChildren(panel)
   const get = id => panel.querySelector('#' + id)
   const field = get('alarm-time'), day = get('alarm-day'), submit = get('alarm-set')
+  const calendar=get('alarm-calendar'), calendarRow=get('alarm-calendar-row')
   const note = get('sleep-note'), warning = get('sleep-error'), display = get('sleep-time'), date = get('sleep-date')
+  const status=get('alarm-state'), list=get('alarm-list')
+  const offsets=panel.querySelectorAll('[data-hours]')
   get('alarm-back').onclick = back
-  submit.hidden = !android
-  get('alarm-help').textContent = android
+  submit.hidden = !(kit||android||safari)
+  list.hidden = !kit || !native?.pulseShowAlarms?.postMessage
+  list.onclick = () => native.pulseShowAlarms.postMessage(null)
+  get('shortcut-setup').hidden = !safari
+  get('alarm-help').textContent = kit
+    ? t('После подтверждения iOS создаст будильник Pulse на указанную дату. Управлять им можно в «Будильниках Pulse».','Confirm to set a one-time iOS alarm for this date. Manage it under Pulse alarms.')
+    : android
     ? t('Скажите «Передай в Часы» или нажмите кнопку. После подтверждения Android может сразу включить будильник. Проверьте дату, звук и включение в «Часах».', 'Say “Send to Clock” or tap the button. Android may turn the alarm on as soon as you confirm. Check the date, sound and alarm switch in Clock.')
+    : safari
+    ? t('Для передачи в «Часы» один раз настройте быструю команду Pulse Alarm ниже. Проверьте время, звук и включение в «Часах».','First set up the Pulse Alarm shortcut below. Check the time, sound and alarm switch in Clock.')
     : t('Здесь доступен только расчёт. Установите будильник в «Часах» телефона.', 'This preview only shows how much time you have. Set the alarm in the Clock app on your phone.')
-  let plan, timer, zone
+  let plan, timer, zone, pending, timeout, closed=false, confirmed=0, lastDate='', handoff=0
+  const previewOnly=t('Расчёт готов. Будильник ещё не установлен.','Preview only. No alarm has been set.')
+  const uncertain=t('Нет подтверждения от iOS. Проверьте «Будильники Pulse» перед повтором.','No confirmation from iOS. Check Pulse alarms before trying again.')
+  function report(message,ok=false){
+    status.hidden=!message
+    status.textContent=message
+    status.classList.toggle('success',ok)
+  }
+  function busy(value){
+    for(const input of [field,day,calendar,list,...offsets])input.disabled=value
+    submit.disabled=value
+  }
   function problem(message) {
     plan = null
     clearTimeout(timer)
@@ -391,96 +509,195 @@ export function mountAlarm(root, value, {back,notify,say}) {
     display.removeAttribute('aria-label')
     date.textContent = t('Проверьте время', 'Check the time')
     note.hidden = true
+    report('')
   }
   function wakeTime() {
     return isEN ? plan.target.toLocaleTimeString(locale, {hour:'numeric', minute:'2-digit'}) : plan.time
   }
-  function tick(announce = false) {
+  function dateText() {
+    return plan.target.toLocaleDateString(locale,{day:'numeric',month:'long',year:'numeric'})
+  }
+  function actions(now) {
+    const at=+plan.target
+    const saved=confirmed===at
+    let reason=''
+    if(kit) {
+      submit.textContent=saved?t('Будильник установлен','Alarm scheduled'):t('Установить в iOS','Set iOS alarm')
+      if(plan.repeated)reason=plan.manual
+    } else if(safari) {
+      submit.textContent=t('Запустить Pulse Alarm','Run Pulse Alarm')
+      if(!shortcutFor(plan.target,now))reason=at-now<60000
+        ?t('Осталось меньше минуты. Задайте более позднее время.','Less than a minute left. Choose a later time.')
+        :t('«Часы» принимают только ближайшее время. На эту дату команда может прозвонить в другой день.','Clock accepts only the next occurrence of a time. The shortcut could ring on the wrong day.')
+    } else if(android) {
+      submit.textContent=plan.manual?t('Открыть «Часы»','Open Clock'):t('Передать в «Часы»','Send to Clock')
+    }
+    const message=[plan.rounded&&t('Время подъёма округлено вверх до минуты.', 'Wake-up time rounded up to the next minute.'),
+      plan.shift&&t('В расчёте учтён перевод часов.', 'The countdown takes the clock change into account.'),
+      reason||(!kit&&!safari&&plan.manual)].filter(Boolean).join(' ')
+    if(note.textContent!==message)note.textContent=message
+    note.hidden=!message
+    submit.disabled=!!(reason||saved||pending||handoff===at)
+  }
+  function tick(announce=false) {
     clearTimeout(timer)
-    if (!plan) return
-    const now = new Date()
-    const ms = +plan.target - now
-    if (ms <= 0) return problem(t('Выбранное время прошло. Укажите новое время.', 'That time has passed. Choose another time.'))
-    if (zone !== Intl.DateTimeFormat().resolvedOptions().timeZone || plan.time !== localClock(plan.target))
+    if(!plan||closed)return
+    const now=new Date(),ms=+plan.target-now
+    if(ms<=0)return problem(t('Выбранное время прошло. Укажите новое время.', 'That time has passed. Choose another time.'))
+    if(zone!==Intl.DateTimeFormat().resolvedOptions().timeZone||plan.time!==localClock(plan.target))
       return problem(t('Часовой пояс изменился. Укажите время заново.', 'Your time zone changed. Choose the time again.'))
-    const days = (localDay(plan.target) - localDay(now)) / 86400000
-    const when = t(['Сегодня','Завтра','Послезавтра'], ['Today','Tomorrow','The day after tomorrow'])[days] || ''
-    const label = plan.target.toLocaleDateString(locale, {day:'numeric', month:'long'})
-    const duration = sleepDuration(ms)
-    display.textContent = duration.digits
-    display.setAttribute('aria-label', duration.spoken)
-    const time = wakeTime()
-    date.textContent = [when, label].filter(Boolean).join(', ') + ' · ' + time
-    if (announce) say?.(t(
-      'Подъём ' + when.toLowerCase() + ' в ' + time + '. На сон ' + duration.spoken +
-        (android ? '. Проверьте время перед передачей в Часы.' : '. Установите будильник в Часах.'),
-      'Wake up ' + when.toLowerCase() + ' at ' + time + '. You have ' + duration.spoken + ' to sleep.' +
-        (android ? ' Check the time before sending it to Clock.' : ' Set the alarm in the Clock app.')
+    const days=(localDay(plan.target)-localDay(now))/86400000
+    const when=t(['Сегодня','Завтра','Послезавтра'],['Today','Tomorrow','The day after tomorrow'])[days]||''
+    const duration=sleepDuration(ms)
+    display.textContent=duration.digits
+    display.setAttribute('aria-label',duration.spoken)
+    display.classList.toggle('long',duration.digits.length>8)
+    const time=wakeTime()
+    const today=isoDay(now)
+    if(lastDate!==today){
+      // A preview which straddles midnight keeps its original target.
+      if(lastDate&&day.value==='tomorrow '&&days===0)day.value='today '
+      lastDate=today
+      calendar.min=today
+    }
+    date.textContent=[when,dateText()].filter(Boolean).join(', ')+' · '+time
+    actions(now)
+    if(announce)say?.(t(
+      'Подъём '+dateText()+' в '+time+'. На сон '+duration.spoken+'. '+(kit?'Подтвердите установку в iOS.':android?'Проверьте время перед передачей в Часы.':'Проверьте будильник в Часах.'),
+      'Wake up on '+dateText()+' at '+time+'. You have '+duration.spoken+' to sleep. '+(kit?'Confirm the iOS alarm.':android?'Check the time before sending it to Clock.':'Check your alarm in Clock.')
     ))
-    timer = setTimeout(tick, ms % 1000 || 1000)
+    timer=setTimeout(tick,ms%1000||1000)
   }
-  function preview(request, announce = false) {
-    if (!request) return problem(t('Укажите время подъёма.', 'Choose a wake-up time.'))
-    try {
-      zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      plan = resolveAlarm(request)
-      field.value = plan.time
-      day.value = request.startsWith('tomorrow') ? 'tomorrow ' : request.startsWith('today') ? 'today ' : ''
-      warning.hidden = true
-      note.textContent = [request.startsWith('+') && t('Время подъёма округлено вверх до минуты.', 'Wake-up time rounded up to the next minute.'),
-        plan.shift && t('В расчёте учтён перевод часов.', 'The countdown takes the clock change into account.'),plan.manual].filter(Boolean).join(' ')
-      note.hidden = !note.textContent
-      submit.textContent = plan.manual ? t('Открыть «Часы»', 'Open Clock') : t('Передать в «Часы»', 'Send to Clock')
-      submit.disabled = false
+  function preview(request,announce=false) {
+    if(pending||closed)return
+    if(!request)return problem(t('Укажите время подъёма.', 'Choose a wake-up time.'))
+    try{
+      zone=Intl.DateTimeFormat().resolvedOptions().timeZone
+      plan=resolveAlarm(request)
+      plan.rounded=request.startsWith('+')
+      field.value=plan.time
+      calendar.value=isoDay(plan.target)
+      day.value=plan.fixed?'date':request.startsWith('tomorrow')?'tomorrow ':request.startsWith('today')?'today ':''
+      calendarRow.hidden=day.value!=='date'
+      warning.hidden=true
+      report(confirmed===+plan.target?t('iOS подтвердила установку.','Scheduled by iOS.'):previewOnly,confirmed===+plan.target)
       tick(announce)
-    } catch (error) { problem(error.message) }
+    }catch(error){problem(error.message)}
   }
-  field.oninput = day.onchange = () => preview(field.value && day.value + field.value)
-  for (const button of panel.querySelectorAll('[data-hours]')) {
-    button.onclick = () => preview('+' + Number(button.dataset.hours) * 60, true)
+  field.oninput=day.onchange=calendar.onchange=()=>{
+    calendarRow.hidden=day.value!=='date'
+    const prefix=day.value==='date'?calendar.value+' ':day.value
+    preview(field.value&&prefix+field.value)
   }
-  submit.onclick = () => {
+  for(const button of offsets)button.onclick=()=>preview('+'+Number(button.dataset.hours)*60,true)
+  function finish(result) {
+    if(closed||!pending||pending.id!==result?.id||pending.at!==result.at)return
+    clearTimeout(timeout)
+    pending=null
+    busy(false)
+    if(!plan||+plan.target!==result.at)return
+    const ok=result.status==='scheduled'
+    if(ok)confirmed=result.at
     tick()
-    if (!android || !plan) return
-    try {
-      if (plan.manual) bridge.showAlarms()
-      else bridge.setAlarm(plan.target.getHours(), plan.target.getMinutes(), +plan.target)
-    } catch { notify(t('Откройте «Часы» на телефоне и проверьте будильник вручную.', 'Open Clock on your phone and check the alarm manually.')) }
-  }
-
-  let initial = String(value || '').trim()
-  if (initial) {
-    try { validateAlarm(initial) }
-    catch {
-      try { initial = (parseAlarm(initial) || parseAlarm(t('Будильник ', 'Alarm ') + initial)).value }
-      catch { initial = null }
+    if(!plan)return
+    if(ok){
+      const answer=t('iOS подтвердила будильник на ','iOS scheduled an alarm for ')+dateText()+' · '+wakeTime()
+      report(answer,true)
+      say?.(answer)
+      return
     }
-  }
-  if (initial === null) problem(invalidTime)
-  else {
-    const seed = initial || '07:00'
-    if (!seed.startsWith('+')) {
-      field.value = seed.slice(-5)
-      day.value = seed.slice(0,-5)
+    const errors={
+      denied:t('Нет разрешения. Разрешите будильники для Pulse в настройках iOS.','Allow alarms for Pulse in iOS Settings.'),
+      cancelled:t('Установка отменена.','Cancelled.'),
+      stale:t('Время изменилось. Проверьте дату и время заново.','Time changed. Review the date and time again.')
     }
-    preview(seed, Boolean(initial))
+    report(Object.hasOwn(errors,result.status)?errors[result.status]:uncertain)
   }
-  const cleanup = () => { clearTimeout(timer); panel.remove() }
-  cleanup.read = () => {
-    tick()
-    if (!plan) return warning.textContent
-    const duration = display.getAttribute('aria-label')
-    return t('До ' + plan.time + ' осталось ' + duration, duration + ' left until ' + wakeTime())
+  const receive=event=>finish(event.detail)
+  function removed(event){
+    if(closed||!confirmed||event.detail?.at!==confirmed)return
+    confirmed=0
+    if(plan&&+plan.target===event.detail.at){report(t('Будильник отменён.','Alarm cancelled.'));tick()}
   }
-  cleanup.requestReview = () => {
+  function review(){
     tick()
-    if (!plan) return warning.textContent
-    if (!android || plan.manual) return t('Установите будильник в «Часах» вручную.', 'Set the alarm manually in the Clock app.')
-    // The bridge always shows its own confirmation with the exact local date.
-    // An utterance can request that dialog but cannot accept it.
-    try { bridge.setAlarm(plan.target.getHours(), plan.target.getMinutes(), +plan.target) }
-    catch { return t('Откройте «Часы» на телефоне и проверьте будильник вручную.', 'Open Clock on your phone and check the alarm manually.') }
+    if(!plan)return warning.textContent
+    if(submit.disabled)return note.textContent||status.textContent
+    if(kit){
+      pending={id:requestID(),at:+plan.target}
+      busy(true)
+      report(t('Ожидаю подтверждения iOS…','Waiting for iOS confirmation…'))
+      const request=pending
+      timeout=setTimeout(()=>finish({...request,status:'failed'}),90000)
+      try{native.pulseSetAlarm.postMessage(request)}catch{finish({...request,status:'failed'})}
+      return ''
+    }
+    if(!android||plan.manual)return safari
+      ? t('Проверьте время и нажмите «Запустить Pulse Alarm».','Review the time and tap Run Pulse Alarm.')
+      : t('Установите будильник в «Часах» вручную.','Set the alarm manually in the Clock app.')
+    try{bridge.setAlarm(plan.target.getHours(),plan.target.getMinutes(),+plan.target)}
+    catch{return t('Откройте «Часы» на телефоне и проверьте будильник вручную.','Open Clock on your phone and check the alarm manually.')}
     return ''
   }
+  submit.onclick=()=>{
+    tick()
+    if(!plan||submit.disabled)return
+    if(safari){
+      if(!window.confirm(t('Передать время в вашу команду Pulse Alarm? Проверьте дату и результат в «Часах».','Send the time to your Pulse Alarm shortcut? Verify the date and result in Clock.')+'\n'+date.textContent))return
+      tick()
+      if(!plan||submit.disabled)return
+      const link=shortcutFor(plan.target)
+      if(!link)return
+      handoff=+plan.target
+      submit.disabled=true
+      report(t('Проверьте в «Часах», появился ли будильник. Safari не получает подтверждение.','Check Clock for your alarm. Safari does not receive confirmation.'))
+      window.location.assign(link)
+      return
+    }
+    if(android&&plan.manual){bridge.showAlarms();return}
+    const message=review()
+    if(message)notify(message)
+  }
+  if(kit){
+    window.addEventListener('pulse-alarm',receive)
+    window.addEventListener('pulse-alarm-removed',removed)
+  }
+  let initial=value===null?null:String(value||'').trim()
+  if(initial){
+    try{validateAlarm(initial)}
+    catch{
+      try{initial=(parseAlarm(initial)||parseAlarm(t('Будильник ','Alarm ')+initial)).value}
+      catch{initial=null}
+    }
+  }
+  if(initial===null)problem(invalidTime)
+  else{
+    const seed=initial||'07:00'
+    if(!seed.startsWith('+')){
+      field.value=seed.slice(-5)
+      day.value=seed.slice(0,-5)
+      if(/^\d{4}-/.test(seed)){
+        day.value='date'
+        calendarRow.hidden=false
+        calendar.value=seed.slice(0,10)
+      }
+    }
+    preview(seed,Boolean(initial))
+  }
+  const cleanup=()=>{
+    closed=true
+    clearTimeout(timer)
+    clearTimeout(timeout)
+    window.removeEventListener('pulse-alarm',receive)
+    window.removeEventListener('pulse-alarm-removed',removed)
+    panel.remove()
+  }
+  cleanup.read=()=>{
+    tick()
+    if(!plan)return warning.textContent
+    const duration=display.getAttribute('aria-label')
+    return t('До '+plan.time+' осталось '+duration,duration+' left until '+wakeTime())
+  }
+  cleanup.requestReview=review
   return cleanup
 }

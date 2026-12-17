@@ -1,4 +1,5 @@
 import {guard, interpret, labels, screenFor} from './core.js'
+import {resolveAlarm, sleepDuration} from './alarm.js'
 import {controlFor} from './controls.js'
 import {icon} from './ui.js'
 import {assistantName, isEN, lang, locale, stripName, t} from './locale.js'
@@ -51,7 +52,36 @@ function taskFor(text) {
   const {kind, value} = interpret(text)
   const detail = kind !== 'alarm' ? value : value.startsWith('+') ? t('Через ', 'In ') + Number(value) + t(' мин.', ' min')
     : value.replace('tomorrow ', t('Завтра в ', 'Tomorrow at ')).replace('today ', t('Сегодня в ', 'Today at '))
-  return {text, title:labels[kind], value:detail}
+  const task = {text, title:labels[kind], value:detail}
+  if (kind === 'alarm' && value) task.alarmValue = value
+  return task
+}
+
+// Anchor a relative phrase at the user turn, even if the review happens after midnight.
+// The date is local. Converting to an ISO UTC timestamp can change its calendar day.
+function alarmPreview(task, now) {
+  const {target, time} = resolveAlarm(task.alarmValue, now)
+  const pad = n => String(n).padStart(2, '0')
+  const day = [target.getFullYear(),pad(target.getMonth() + 1),pad(target.getDate())].join('-')
+  const label = target.toLocaleDateString(locale, {year:'numeric', month:'long', day:'numeric'}).replace(/\sг\.$/u,' года')
+  const duration = sleepDuration(target - now).spoken
+  const heading = t('Подъём ' + label + ' в ' + time + '.', 'Wake up on ' + label + ' at ' + time + '.')
+  task.alarm = {at:+target, value:day + ' ' + time, zone:Intl.DateTimeFormat().resolvedOptions().timeZone, heading}
+  const answer = heading + t(
+    ' Если лечь сейчас, на сон останется ' + duration + '. Нажмите на карточку, чтобы проверить и поставить будильник.',
+    ' You have ' + duration + ' to sleep if you go to bed now. Tap the card to review and set the alarm.'
+  )
+  return {answer, task}
+}
+
+function alarmError(alarm, now = new Date()) {
+  if (alarm.at <= +now) return t('Время подъёма прошло. Назовите новое время.', 'That wake-up time has passed. Choose a new time.')
+  if (alarm.zone !== Intl.DateTimeFormat().resolvedOptions().timeZone)
+    return t('Часовой пояс изменился. Назовите время заново.', 'Your time zone changed. Choose the time again.')
+  try {
+    if (+resolveAlarm(alarm.value, now).target === alarm.at) return ''
+  } catch (error) { return error.message }
+  return t('Из-за перевода часов проверьте время вручную.', 'Check the time manually because the clocks change.')
 }
 
 function dateReply(q, now) {
@@ -67,13 +97,14 @@ function dateReply(q, now) {
 // Only the user's words or locally defined templates may enter the command parser.
 // The model is downstream of this function and can only supply plain reply text.
 export function createDialogue() {
-  let name = '', last = '', context = '', index = 0, offer = ''
+  let name = '', last = '', context = '', index = 0, offer = '', alarmCard
   return (input, {now = new Date(), useModel = false, previousAnswer, quick} = {}) => {
     guard(input)
     const raw = stripName(input.trim()).trim()
     const q = normalize(raw)
-    const pending = offer, previous = context
+    const pending = offer, previous = context, previousAlarm = alarmCard
     context = offer = ''
+    alarmCard = undefined
     const reply = (answer, topic = '', suggestion = '') => {
       last = answer
       context = topic
@@ -82,6 +113,11 @@ export function createDialogue() {
     }
     const preview = task => {
       last = ''
+      if (task.alarmValue) {
+        const turn = alarmPreview(task, now)
+        alarmCard = turn.task
+        return turn
+      }
       return {answer:t('Проверьте команду и нажмите на неё, чтобы продолжить.', 'Review the command, then tap it to continue.'), task}
     }
     if (/^(?:стоп|хватит|отмена|отмени|остановись|замолчи|заверши(?:ть)? (?:диалог|разговор)|выключи микрофон|stop|stop listening|stop talking|cancel|quiet|(?:end|stop|close) (?:the )?(?:chat|conversation|voice chat)|turn off (?:the )?(?:mic|microphone))$/.test(q)) {
@@ -92,7 +128,13 @@ export function createDialogue() {
     }
     // Inside a conversation, a bare "repeat" means the last reply. Explicit
     // track and video commands still go to the player.
-    if (/^(?:(?:пожалуйста|please)[, ]+)?(?:повтори|повтори еще раз|что ты сказала|скажи еще раз|repeat(?: that)?|what did you say|say (?:it|that) again)(?:[, ]+(?:пожалуйста|please))?$/.test(q)) {
+    const repeat = /^(?:(?:пожалуйста|please)[, ]+)?(?:повтори|повтори еще раз|что ты сказала|скажи еще раз|repeat(?: that)?|what did you say|say (?:it|that) again)(?:[, ]+(?:пожалуйста|please))?$/.test(q)
+    if (previousAlarm && (repeat || /^(?:сколько (?:мне )?(?:осталось )?(?:спать|до (?:будильника|подъема)|времени до (?:будильника|подъема)|времени на сон)|сколько осталось|how (?:long can i sleep|much (?:time|sleep) (?:is left|do i have))|time left)$/.test(q))) {
+      const error = alarmError(previousAlarm.alarm, now)
+      if (error) return reply(error)
+      return preview({...previousAlarm,alarmValue:previousAlarm.alarm.value})
+    }
+    if (repeat) {
       return reply(last || previousAnswer || t('С чего начнём?', 'Where shall we start?'), previous, pending)
     }
     // Never pass suggestions, reconstructed follow-ups or replies to this hook.
@@ -101,6 +143,7 @@ export function createDialogue() {
       if (controlFor(input)?.type === 'scroll') {
         context = previous
         offer = pending
+        alarmCard = previousAlarm
         return {scrolled:true}
       }
       return reply(action)
@@ -321,7 +364,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   let chat = createDialogue(), model = chatModel || null, fileModel = false, history = '', lastAnswer = ''
   let availability = 'unavailable'
   let phase = 'idle', live = false, closed = false, revision = 0, controller
-  let atBottom = true
+  let atBottom = true, alarmTimer
   log.onscroll = () => { atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 4 }
   const resize = window.ResizeObserver && new window.ResizeObserver(() => {
     if (atBottom) log.scrollTop = log.scrollHeight
@@ -404,6 +447,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     try { old?.destroy()?.catch?.(() => {}) } catch {}
   }
   function clear() {
+    clearTimeout(alarmTimer)
     stop()
     unload()
     chat = createDialogue()
@@ -479,16 +523,32 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     row.className = user ? 'sk-user' : 'sk-answer'
     row.setAttribute('aria-label', user ? t('Вы','You') : assistant)
     if (silent) row.setAttribute('aria-live', 'off')
-    row.textContent = text
+    // Keep the full spoken reply but avoid a stale, second countdown above the live timer.
+    row.textContent = task?.alarm?.heading || text
     if (task) {
       const review = document.createElement('button')
       review.id = 'iskraReview'
       const label = document.createElement('span')
-      label.textContent = task.title
+      label.textContent = task.alarm ? t('Проверить будильник', 'Review alarm') : task.title
       if (task.value) {
         const detail = document.createElement('small')
         detail.textContent = task.value
         label.append(detail)
+        if (task.alarm) {
+          detail.setAttribute('role','timer')
+          detail.setAttribute('aria-live','off')
+          const countdown = () => {
+            const remaining = task.alarm.at - Date.now()
+            if (remaining <= 0) {
+              detail.textContent = t('Время подъёма прошло.', 'Wake-up time has passed.')
+              review.disabled = true
+              return
+            }
+            detail.textContent = t('На сон ', 'Sleep time ') + sleepDuration(remaining).digits
+            alarmTimer = setTimeout(countdown, remaining % 1000 || 1000)
+          }
+          countdown()
+        }
       }
       review.append(label)
       review.insertAdjacentHTML('beforeend', icon('arrow'))
@@ -496,6 +556,12 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
         if (closed || !review.isConnected || review.disabled) return
         stop()
         review.disabled = true
+        if (task.alarm) {
+          clearTimeout(alarmTimer)
+          const error = alarmError(task.alarm)
+          if (error) return notify(error)
+          return execute(JSON.stringify({pulse:1,kind:'alarm',value:task.alarm.value}))
+        }
         execute(task.text)
       }
       row.append(review)
@@ -529,6 +595,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       if (current(id)) hear(id)
       return
     }
+    clearTimeout(alarmTimer)
     get('Review')?.remove()
     message(text, true)
     if (turn.prompt) {

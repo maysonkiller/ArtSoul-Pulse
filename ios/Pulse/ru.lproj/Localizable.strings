@@ -29,3 +29,16 @@
 "Unlock Pulse and tap the microphone to speak with Iskra." = "Разблокируйте Pulse и нажмите на микрофон для разговора с Искрой.";
 "Prepare a Task" = "Подготовить задачу";
 "Open Iskra" = "Открыть Искру";
+"Pulse alarm" = "Будильник Pulse";
+"Stop" = "Остановить";
+"Set a one-time Pulse alarm?" = "Установить разовый будильник Pulse?";
+"Set alarm" = "Установить";
+"Pulse alarms" = "Будильники Pulse";
+"No upcoming Pulse alarms." = "В Pulse нет предстоящих будильников.";
+"Select an alarm to review before removing it." = "Выберите будильник для проверки перед удалением.";
+"Unable to check Pulse alarms. Review access in Settings." = "Не удалось проверить будильники Pulse. Проверьте разрешение в настройках.";
+"Close" = "Закрыть";
+"Remove this Pulse alarm?" = "Удалить этот будильник Pulse?";
+"Remove alarm" = "Удалить будильник";
+"Pulse alarm removed." = "Будильник Pulse удалён.";
+"Could not verify removal. Check Pulse alarms again." = "Не удалось подтвердить удаление. Проверьте список будильников Pulse снова.";

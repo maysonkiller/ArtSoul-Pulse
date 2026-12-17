@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.4.0 for iPhone and iPad
+# ArtSoul Pulse 0.5.0 for iPhone and iPad
 
 [Русская инструкция](README.md)
 
@@ -6,7 +6,7 @@ This source package targets iOS and iPadOS 17 or newer. It includes a foreground
 
 ## Build and test
 
-On a Mac with Xcode 16 or newer, an iOS simulator and [XcodeGen](https://github.com/yonaskolb/XcodeGen), keep `ios` and `www` side by side. From `ios`, run
+On a Mac with Xcode 26 or newer for AlarmKit, an iOS simulator and [XcodeGen](https://github.com/yonaskolb/XcodeGen), keep `ios` and `www` side by side. From `ios`, run
 
 ```sh
 python3 check_localizations.py
@@ -18,6 +18,21 @@ open Pulse.xcodeproj
 Select a simulator and run **Product → Test**. Repeat with the scheme language set to English and Russian. For a personal device, choose your development team and a unique bundle identifier under **Signing & Capabilities**. Select your iPhone and press **Run**. Set a device passcode before testing unlock.
 
 Linux checks cover Swift syntax, project paths, the icon catalog and the English and Russian string tables. Compilation with Apple SDKs, signing, XCTest and hardware validation still require a Mac and compatible hardware.
+
+## One-time alarms in Pulse
+
+Scheduling through [Apple AlarmKit](https://developer.apple.com/documentation/alarmkit/scheduling-an-alarm-with-alarmkit) requires a signed native build using SDK 26 or newer, iOS or iPadOS 26 or newer and user authorization. Safari, Home Screen websites and iOS 17–18 do not expose this interface. They can still show the time left. Set the alarm separately in Clock there.
+
+1. With Pulse open, type or say “Set an alarm for five AM tomorrow.” On 17 December 2026 local time, this gives 18 December 2026 at 05:00. At 22:40 that leaves six hours and twenty minutes.
+2. Review the date and time in Pulse. Confirm the full date, year, time and UTC offset in the native dialog. The first approval may open the system permission prompt. If you decline, review the permission in Settings.
+3. Open Pulse alarms to check upcoming entries. Select a time and confirm to remove it. Pulse alarms are separate from Apple Clock. A [fixed schedule](https://developer.apple.com/documentation/alarmkit/alarm/schedule-swift.enum/fixed(_:)) keeps the original instant when you change time zones. Cancel and reschedule if you want a different local wake-up time.
+4. The sleep countdown runs inside Pulse. iOS delivers the alarm. This version does not include a separate Lock Screen countdown Live Activity. First test an alarm a few minutes ahead with the screen locked and keep a backup alarm in Clock before relying on it.
+
+The integration checks the ID and instant against pending Pulse alarms after a write. Repeating the same date and time reuses the pending alarm. If the screen closes during a request or its result is uncertain, reopen the list. A saved record confirms the schedule at the time of the check. Audible delivery still needs a device test.
+
+The local WKWebView sets `PulseIOSAlarmKit` when runtime and build support it. Send `{id, at}` to `pulseSetAlarm` with a fresh UUID string and the target epoch milliseconds aligned to a whole minute. The `pulse-alarm` event returns that pair plus a status of `scheduled`, `cancelled`, `denied`, `stale` or `failed`. Only a matching `scheduled` reply verifies a pending record. `pulseShowAlarms.postMessage(null)` displays a native list. Confirmed removal emits `pulse-alarm-removed` with `{at}`. Matching request IDs never substitute for native approval.
+
+The PulseAlarmTests XCTest cases cover the 18 December 2026 target, stale or malformed input, time zone changes, duplicates, system mismatches and removal using a fake store.
 
 ## Language and voice
 

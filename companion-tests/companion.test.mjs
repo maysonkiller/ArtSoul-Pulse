@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import {setTimeout as wait} from 'node:timers/promises'
+import {mock} from 'node:test'
 import {JSDOM} from 'jsdom'
 import {createDialogue, mountCompanion} from '../www/companion.js'
 import {quick} from '../www/controls.js'
+import {interpret} from '../www/core.js'
 
 const chat = createDialogue()
 assert.match(chat('Привет!').answer, /Искра/)
@@ -23,6 +25,22 @@ assert.equal(chat('Москва').task.value, 'Москва')
 assert.equal(chat('Поставь будильник').task, undefined)
 assert.equal(chat('через полтора часа').task.value, 'Через 90 мин.')
 assert.equal(chat('Искра, разбуди меня завтра в семь утра').task.value, 'Завтра в 07:00')
+const tonight = new Date(2026,11,17,22,10,5)
+const wakeUp = 'Поставь будильник на 5 утра на завтра'
+const dated = chat(wakeUp,{now:tonight,useModel:true})
+assert.equal(dated.prompt, undefined)
+assert.equal(dated.task.text, wakeUp)
+assert.equal(dated.task.alarm.value,'2026-12-18 05:00')
+assert.match(dated.answer,/18 декабря 2026 года в 05:00/)
+assert.match(dated.answer,/6 часов 49 минут 55 секунд/)
+const afterMidnight = chat('Сколько осталось спать?', {now:new Date(2026,11,18,0,45)})
+assert.match(afterMidnight.answer, /4 часа 15 минут/)
+assert.equal(afterMidnight.task.alarm.value,'2026-12-18 05:00')
+assert.match(chat('Повтори', {now:new Date(2026,11,18,5,0)}).answer,/прошло/)
+assert.match(chat('Поставь будильник').answer,/Во сколько/)
+assert.match(chat('На пять утра на завтра',{now:tonight}).answer,/18 декабря 2026 года в 05:00/)
+assert.equal(chat(wakeUp,{now:new Date(2026,11,17,3,30)}).task.alarm.at,+new Date(2026,11,18,5))
+assert.equal(chat(wakeUp,{now:new Date(2026,11,31,20,30)}).task.alarm.at,+new Date(2027,0,1,5))
 assert.equal(chat('Подскажи мне рецепт супа', {useModel:true}).prompt, 'Подскажи мне рецепт супа')
 assert.ok(!chat('Подскажи мне рецепт супа').prompt)
 for (const [command, title] of [
@@ -246,5 +264,33 @@ Object.defineProperty(file, 'files', {value:[{name:'bad.txt',size:5}]})
 file.dispatchEvent(new window.Event('change'))
 assert.match(errors.at(-1), /GGUF/)
 close()
+// The card preserves the local day of the request. Opening it does not schedule an alarm.
+mock.timers.enable({apis:['Date','setTimeout'], now:+new Date(2026,11,17,23,59,58)})
+try {
+  commands = []
+  close = mount()
+  tap('Talk')
+  mic.resolve(wakeUp)
+  await later()
+  assert.match(spoken.at(-1), /18 декабря 2026 года в 05:00/)
+  assert.match(spoken.at(-1), /5 часов 2 секунды/)
+  assert.match(review().textContent, /05:00:02/)
+  mock.timers.tick(2000)
+  assert.match(review().textContent, /05:00:00/)
+  assert.equal(commands.length,0)
+  tap('Review')
+  tap('Review')
+  assert.equal(commands.length,1)
+  assert.deepEqual(interpret(commands[0]),{kind:'alarm',value:'2026-12-18 05:00'})
+  send('Разбуди меня через минуту')
+  assert.match(review().textContent,/00:01:00/)
+  mock.timers.tick(60000)
+  assert.equal(review().disabled,true)
+  tap('Review')
+  assert.equal(commands.length,1)
+} finally {
+  close()
+  mock.timers.reset()
+}
 window.close()
 console.log('PASS — Искра: Russian dialogue, explicit reviews, voice loop, stop, session isolation and model lifecycle.')

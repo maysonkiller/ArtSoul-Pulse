@@ -10,7 +10,7 @@ final class BundleTests: XCTestCase {
         config.setURLSchemeHandler(Assets(), forURLScheme: Assets.scheme)
         config.websiteDataStore = .nonPersistent()
         let delegate = PageLoad()
-        for name in ["pickPhone", "pulseListen", "pulseStopListening"] {
+        for name in ["pickPhone", "pulseListen", "pulseStopListening", "pulseSetAlarm", "pulseShowAlarms"] {
             config.userContentController.add(delegate, name: name)
         }
         let browser = WKWebView(frame: .zero, configuration: config)

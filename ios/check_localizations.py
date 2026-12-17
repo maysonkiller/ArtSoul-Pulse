@@ -35,6 +35,7 @@ def main():
     source = "\n".join(p.read_text(encoding="utf-8") for p in PULSE.glob("*.swift"))
     intent = (PULSE / "ReviewIntent.swift").read_text(encoding="utf-8")
     keys = set(re.findall(r'String\(localized: "([^"]+)"', source))
+    keys.update(re.findall(r'LocalizedStringResource\("([^"]+)"', source))
     keys.update(re.findall(
         r'(?:LocalizedStringResource = |IntentDescription\(|title: |shortTitle: |requestValueDialog: |dialog: |Dialog: )"([^"]+)"',
         intent))

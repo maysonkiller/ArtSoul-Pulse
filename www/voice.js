@@ -1,3 +1,4 @@
+import {uuid7} from "./core.js"
 import {deviceVoice,speechTag} from './phrases.js'
 import {locale,t} from './locale.js'
 // A single owner for speech input and output. A closed screen cannot receive
@@ -9,7 +10,7 @@ export function createVoice(host = window) {
   function listen(authorized=false) {
     stopVoice()
     const ios = host.webkit?.messageHandlers
-    const id=crypto.randomUUID(), useDevice=deviceVoice()
+    const id=uuid7(), useDevice=deviceVoice()
     const requested=useDevice?'device':locale
     const android = host.PulseAndroid || (ios?.pulseListen && {
       listen: () => ios.pulseListen.postMessage(requested),

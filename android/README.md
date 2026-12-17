@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.4 для Android
+# ArtSoul Pulse 0.5 для Android
 
 [English instructions](README.en.md)
 
