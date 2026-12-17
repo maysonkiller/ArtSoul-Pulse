@@ -1,3 +1,5 @@
+import {saveVerifiedNote} from './note-result.js'
+import {linkAction,alarmValue,resultScreen,receiveProof,receiptFragment} from './results.js'
 import {pickLocale,deviceLanguages,assistantName,defaultName,lang,locale,isEN,preference,savePreferences,stripName,t as tr} from './locale.js'
 import {phraseMarkup,bindPhrases} from './phrases.js'
 import {quick,createStandby} from './controls.js'
@@ -67,6 +69,7 @@ function handleHandoff(){
  if(!draft)return false
  openTalk=false
  if(draft.talk)route('companion')
+ else if(draft.ticket)route('alarm',alarmValue(draft.at),false,{offer:draft})
  else route('alarm',handoffAlarm(draft))
  return true
 }
@@ -195,6 +198,8 @@ function explicitLock(){
  lock()
 }
 function lock(){
+ reviewId=''
+ window.webkit?.messageHandlers?.pulseDropReceipt?.postMessage(null)
  watch?.();watch=null;standby.stop();openTalk=false;planOptIn=false
  voice.reset();epoch++;busy=false;vault=null;items=[];connected=false;pending='';code='';mediaUntil=0
  clearTimeout(timer);pollId++
@@ -511,7 +516,7 @@ async function dictate(mode){
   }
  }
 }
-function route(kind,value='',fromVoice=false){
+function route(kind,value='',fromVoice=false,delivery={}){
  if(kind==='workspace'){
   render('','workspace')
   cleanup=mountWorkspace(main,{initial:value||undefined,back:home,notify,listen,copy,native:!!native})
@@ -566,7 +571,10 @@ function route(kind,value='',fromVoice=false){
  }
  if(kind==='alarm'){
   render('','alarm')
-  cleanup=mountAlarm(main,value,{back:home,notify,requestID:uuid7,openInstalled:native?undefined:openInstalled,say:fromVoice?text=>voiceReply=voice.speak(text):say})
+  const stamp=epoch
+  const active=()=>stamp===epoch&&vault&&!vault.guest&&section==='alarm'&&!document.hidden&&sameAccount()
+  const linked=delivery.id&&queueEnabled?linkAction({api,id:delivery.id,active,open:url=>location.assign(url)}):null
+  cleanup=mountAlarm(main,value,{back:home,notify,requestID:uuid7,linked,offer:delivery.offer,openInstalled:native?undefined:openInstalled,say:fromVoice?text=>voiceReply=voice.speak(text):say})
   return
  }
  if(kind==='telegram'&&!value)return route('launcher',{kind:'telegram'})
@@ -745,6 +753,7 @@ function connectionChanged(){
  const info=nativePlan()
  const next=info?.sessionId||null
  if(next!==session||profile!==currentProfile(info)){
+   window.webkit?.messageHandlers?.pulseDropReceipt?.postMessage(null)
    const oldProfile=profile
    pausedTrust=false
    if(oldProfile)forgetTrust(oldProfile).catch(()=>{})
@@ -813,7 +822,7 @@ function settings(){
  'Your passphrase and PIN protect local history. There is no recovery. Clearing app data removes history. A file picker may preserve this screen for one minute. Use device lock.')+'</p>'+
  (!queueEnabled?'':'<p>'+tr('Аккаунт ChatGPT защищает очередь отдельно. Задачи доступны 30 минут. При принятии или отклонении текст удаляется. Снимок доступен до 10 минут. Просроченные данные очищаются при следующем действии.',
  'Your ChatGPT account protects the queue separately. Tasks expire after 30 minutes. Receiving or dismissing a task deletes its text. Image access expires after 10 minutes. Expired data is cleared on later activity.')+'</p>')+
- '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.9</p>','shield')
+ '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.10</p>','shield')
  linkSetup()
  $('#language').value=preference
  $('#assistantName').value=assistantName()===defaultName?'':assistantName()
@@ -849,7 +858,7 @@ function say(text){
 async function api(name,data){
  if(!queueEnabled)throw Error(tr('Очередь недоступна.','No online inbox.'))
  const res=await fetch('./api/'+name,data?{method:'POST',headers:{'Content-Type':'application/json','X-Pulse':'1'},body:JSON.stringify(data)}:{cache:'no-store'})
- if(!res.ok||!res.headers.get('content-type')?.includes('json'))throw Error(res.status===409?tr('Эта задача уже принята или устарела.','This task has already been received or has expired.'):tr('Проверьте вход через ChatGPT и соединение.','Check your ChatGPT sign-in and connection.'))
+ if(!res.ok||!res.headers.get('content-type')?.includes('json'))throw Object.assign(Error(res.status===409?tr('Эта задача уже принята или устарела.','This task has already been received or has expired.'):tr('Проверьте вход через ChatGPT и соединение.','Check your ChatGPT sign-in and connection.')),{status:res.status})
  return res.json()
 }
 async function poll(){
@@ -863,10 +872,16 @@ async function poll(){
  }catch{if(seq!==pollId||stamp!==epoch)return;connected=false;items=[]}
  summary();drawNav()
  if(connected&&reviewId&&$('#queue')){
-  const wanted=items.find(t=>t.id===reviewId)
+  const id=reviewId,wanted=items.find(t=>t.id===id)
+  const target=$('#queue')
   reviewId=''
   if(wanted)proposal(wanted)
-  else notify(tr('Запрос уже получен, недоступен или истёк.','This request is already received, unavailable or expired.'))
+  else try{
+   const saved=await api('continue-alarm',{id})
+   if(stamp!==epoch||!target.isConnected)return
+   if(saved.ok)done(id,saved)
+   else route('alarm',alarmValue(saved.at),false,{id})
+  }catch{if(stamp===epoch&&target.isConnected)notify(tr('Запрос уже получен, недоступен или истёк.','This request is already received, unavailable or expired.'))}
  }
 }
 function summary(){
@@ -890,7 +905,7 @@ function dotGuide(){
  '<p class="fine">'+tr('Фоновый разговор включается в ChatGPT в настройках голоса. Для звонка с Dot нужен доступ к нему в приложении ChatGPT. Вход в Pulse не переносит его голос, память и плагины.','Enable background conversations in ChatGPT voice settings. Calls with Dot require access in ChatGPT. Signing in to Pulse does not transfer Dot’s voice, memory or plugins.')+'</p></details>'
 }
 function copyForDot(){
- const base='https://maysonkiller.github.io/ArtSoul-Pulse/v09/'
+ const base='https://maysonkiller.github.io/ArtSoul-Pulse/v10/'
  return copy(tr('Когда я прошу подготовить будильник через Pulse, уточни время и день, затем дай кликабельную ссылку вида ','When I ask for a Pulse alarm, clarify the time and day and give me a clickable link like ')+base+'#alarm?time=05%3A00&day=tomorrow'+tr('. Замени 05%3A00 местным временем в формате ЧЧ%3AММ и tomorrow на today, tomorrow или next. Не добавляй личные данные. Это предпросмотр. Не говори, что будильник установлен. Для голосового чата в Pulse дай ссылку ','. Replace 05%3A00 with local HH%3AMM and tomorrow with today, tomorrow or next. No personal data. This previews an alarm. Never claim it was set. For Pulse voice chat link to ')+base+'#chat')
 }
 function inbox(){
@@ -923,26 +938,66 @@ function inbox(){
  }
  render(tr('<h1>Из ChatGPT</h1>','<h1>ChatGPT</h1>')+
  (vault.guest?tr('<p>Войдите под тем же аккаунтом ChatGPT и задайте локальную фразу и PIN для этого браузера.</p>','<p>Use the same ChatGPT account and set up a local passphrase and PIN for this browser.</p>')+btn('protect',tr('Включить защиту','Enable protection'),'primary'):
- '<div id="queue"></div>'+btn('refresh',tr('Обновить','Refresh')))+
- tr('<h2>Как передать команду</h2><p>В чате подключите ArtSoul Pulse, если он доступен. Попросите использовать инструмент pulse_prepare.</p><div class="card">Через ArtSoul Pulse найди джаз в YouTube Music. Передай задачу на мой телефон.</div>','<h2>Send a command</h2><p>Connect ArtSoul Pulse in your chat if available. Ask it to use pulse_prepare.</p><div class="card">Use ArtSoul Pulse to find jazz on YouTube Music. Send the task to my phone.</div>')+
+ '<div id="queue"></div>'+btn('refresh',tr('Обновить','Refresh'))+
+ '<details><summary>'+tr('Подтверждения с iPhone','iPhone receipts')+'</summary><p class="fine">'+tr('Для будильника нужен Pulse 0.10 и iOS 26+. Сверьте код на телефоне при первой установке. Отвязка удалит ключ проверки и незавершённые запросы. Будильники сохранятся.','Requires Pulse 0.10 and iOS 26+. Match the code on the first alarm. Unlinking drops verification and outstanding tickets. It leaves scheduled alarms alone.')+'</p>'+btn('unpair',tr('Отвязать iPhone','Unlink iPhone'),'quiet')+'</details>')+
+ tr('<h2>Как передать команду</h2><p>В чате подключите ArtSoul Pulse, если он доступен. Попросите использовать инструмент pulse_prepare.</p><div class="card">Через ArtSoul Pulse сохрани заметку «Проверка связи». После моего подтверждения проверь результат и скажи его вслух.</div>','<h2>Send a command</h2><p>Connect ArtSoul Pulse in your chat if available. Ask it to use pulse_prepare.</p><div class="card">Use ArtSoul Pulse to save a note “Connection test”. After I confirm, check and read the result.</div>')+
  btn('example',i('copy')+tr(' Скопировать просьбу',' Copy request'))+
  tr('<p>Откройте Pulse и примите задачу. Если плагин недоступен, вставьте ответ в поле на главной. Веб-версия работает при открытом экране.</p>','<p>Open Pulse to review your task. If the plugin is unavailable, paste the reply on the home screen.</p>'),'inbox')
- on('protect',()=>login(inbox));on('refresh',poll);on('example',()=>copy(tr('Вызови ArtSoul Pulse, инструмент pulse_prepare, kind music, value jazz. Дай ссылку на входящие.','Use ArtSoul Pulse, tool pulse_prepare, kind music, value jazz. Link me to the inbox.')))
+ on('unpair',async()=>{
+  if(!confirm(tr('Отвязать iPhone и прекратить приём ожидаемых ответов?','Unlink this iPhone and discard outstanding responses?')))return
+  const stamp=epoch
+  await api('unpair',{})
+  if(stamp===epoch)notify(tr('Связь сброшена. При следующей установке сверьте код.','Unlinked. Match the code on the next alarm.'))
+ })
+ on('protect',()=>login(inbox));on('refresh',poll);on('example',()=>copy(tr('Через ArtSoul Pulse сохрани заметку «Проверка связи». Дай ссылку. После подтверждения проверь через pulse_status по id и сообщи результат.','Use ArtSoul Pulse to save a note “Connection test”. Send the link. After confirmation use pulse_status with that id and read the result.')))
  summary();poll()
+}
+function done(id,alarm){
+ resultScreen({render,btn,back,on,copy,say},id,alarm)
 }
 function proposal(t){
  const clean=validate(t.kind,t.value)
  if(t.kind==='alarm')clean.value=anchorAlarm(clean.value,t.created)
- render(back()+title(t.kind)+tr('<p>Из ChatGPT · ','<p>From ChatGPT · ')+date(t.created)+'</p><div class="card task">'+e(clean.value||labels[t.kind])+tr('</div><p>Принять в Pulse для проверки? Внешнее действие потребует отдельного подтверждения.</p>','</div><p>Accept for review? External actions require a separate confirmation.</p>')+btn('receive',tr('Принять','Accept'),'primary')+btn('reject',tr('Отклонить','Decline')),'inbox')
+ render(back()+title(t.kind)+tr('<p>Из ChatGPT · ','<p>From ChatGPT · ')+date(t.created)+'</p><div class="card task">'+e(clean.value||labels[t.kind])+'</div><p id="delivery-state" role="status">'+
+  (t.kind==='note'?tr('Сохранить в журнале этого браузера и передать в ChatGPT статус после проверки записи?','Save in this browser and report the status to ChatGPT after reading it back?'):
+   tr('Принять в Pulse для проверки? Внешнее действие потребует отдельного подтверждения.','Accept for review? External actions require a separate confirmation.'))+'</p>'+
+   btn('receive',t.kind==='note'?tr('Сохранить и сообщить','Save and report'):tr('Принять','Accept'),'primary')+btn('reject',tr('Отклонить','Decline')),'inbox')
+ const stamp=epoch,current=vault,view=$('#delivery-state'),accept=$('#receive'),reject=$('#reject')
+ const active=()=>stamp===epoch&&current===vault&&!document.hidden&&view.isConnected
+ let received=false
  const resolve=async status=>{
-  const stamp=epoch
-  await api('resolve',{id:t.id,status})
-  if(stamp!==epoch)return
-  items=items.filter(x=>x.id!==t.id)
-  if(status==='dismissed')inbox()
-  else if(media.includes(t.kind)||t.kind==='contact'||t.kind==='alarm')route(t.kind,clean.value)
-  else await prepare(clean)
-  poll()
+  if(!active()||!current||current.guest||busy||accept.disabled)return
+  accept.disabled=reject.disabled=true
+  try{
+   if(!received){
+    await api('resolve',{id:t.id,status})
+    if(!active())return
+    items=items.filter(x=>x.id!==t.id)
+    if(status==='dismissed')return inbox()
+    received=true
+   }
+   if(t.kind==='alarm')route('alarm',clean.value,false,{id:t.id})
+   else if(t.kind==='note'){
+    busy=true
+    try{
+     await saveVerifiedNote(current,{id:t.id,value:clean.value},active)
+     if(!active())return
+     await api('note-saved',{id:t.id})
+     if(active())done(t.id)
+    }finally{if(stamp===epoch)busy=false}
+   }
+   else if(media.includes(t.kind)||t.kind==='contact')route(t.kind,clean.value)
+   else await prepare(clean)
+   poll()
+  }catch(err){
+   if(active()){
+    const saved=received&&current.items.some(x=>x.id===t.id)
+    view.textContent=saved?tr('Статус не отправлен. Повторно проверим эту же запись без дубликата.','Status not sent. Retry checks the same entry without creating another one.'):err.message
+    accept.textContent=tr('Повторить проверку','Retry verification')
+   }
+  }finally{
+   if(view.isConnected){accept.disabled=false;reject.disabled=received}
+  }
  }
  on('receive',()=>resolve('received'));on('reject',()=>resolve('dismissed'))
 }
@@ -980,6 +1035,17 @@ function launch(){
  if(!native && key){
   try{history.replaceState(null,'',current.pathname)}catch{}
  }
+ if(queueEnabled){
+  const proof=receiptFragment(current.hash)
+  if(proof!==null){
+   reviewId=''
+   const start=()=>{
+    const stamp=epoch
+    receiveProof(proof,{api,render,btn,back,on,active:()=>stamp===epoch&&vault&&!vault.guest&&!document.hidden,done})
+   }
+   return vault.guest?login(start):start()
+  }
+ }
  if(!native&&current.hash.startsWith('#alarm?')){
   const data=fromFragment(current.hash)
   return route('alarm',data?handoffAlarm(data):null)
@@ -989,14 +1055,14 @@ function launch(){
  if(key==='chat')return route('companion')
  if(key==='account')return inbox()
  if(['listen','device','install','workspace'].includes(key))return route(key)
- if(key==='inbox')return inbox()
+ if(key==='inbox')return reviewId&&vault.guest?login(inbox):inbox()
  if(key==='voice')return examples()
  if(key==='settings')return settings()
  if(key==='alarm')return route('alarm',alarmFromLink(current.searchParams))
  if(actions.includes(key)||key==='companion')return route(key)
  home()
 }
-window.addEventListener('hashchange',()=>{if(vault&&location.hash)launch()})
+window.addEventListener('hashchange',()=>{if(vault&&location.hash)launch();else if(exists&&!vault&&location.hash&&queueEnabled)login(launch)})
 async function initialize(then){
  const stamp=++epoch
  const info=nativePlan()

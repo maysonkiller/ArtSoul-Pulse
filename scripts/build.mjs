@@ -15,6 +15,6 @@ async function bundle(name,names){
 const shared=await bundle('locale','lang,locale,isEN,assistantName,stripGreeting,stripName,t')
  +await bundle('alarm','parseAlarm,validateAlarm')
  +await bundle('core','labels,validate,uuid7')
-const server=await readFile('worker/index.js','utf8')
+const server=(await readFile('worker/receipt.js','utf8'))+'\n'+await readFile('worker/index.js','utf8')
 await writeFile('dist/server/index.js','const files='+JSON.stringify(assets)+';\n'+shared+server)
 await cp('drizzle','dist/drizzle',{recursive:true})

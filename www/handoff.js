@@ -1,3 +1,4 @@
+import {validOffer} from './results.js'
 // An external link is a request to preview one alarm, never a command to execute.
 // Do not forward free text, credentials, the account handle or queue IDs to an app.
 const timePattern=/^(?:[01]\d|2[0-3]):[0-5]\d$/
@@ -30,8 +31,10 @@ export function appURL(data){
 export function takeHandoff(host){
  try{
   const raw=host.PulseHandoff?.take?.()
-  if(!raw||typeof raw!=='string'||raw.length>180)return null
-  return parseHandoff(JSON.parse(raw))
+  if(!raw||typeof raw!=='string'||raw.length>260)return null
+  const obj=JSON.parse(raw)
+  if(obj&&Object.keys(obj).length===3&&validOffer(obj)&&host.PulseIOSAlarmKit===true)return obj
+  return parseHandoff(obj)
  }catch{return null}
 }
 // A site login never grants use of the ChatGPT plan. Only a native OAuth

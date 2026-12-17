@@ -17,7 +17,7 @@ export const publicFiles = [
   'alarm.css', 'alarm.js', 'app.js', 'app.webmanifest', 'companion.css', 'companion.js',
   'controls.js', 'core.js', 'device.css', 'device.js', 'icon-192.png', 'icon-512.png', 'index.html',
   'locale.js', 'mark.svg', 'media.css', 'media.js', 'phrases.js', 'plan.js',
-  'style.css','local-listen.js','mic-test.js','workspace.js','launcher.js', 'ui.js', 'vault.js','network.js','netwatch.js','handoff.js', 'voice.js'
+  'style.css','local-listen.js','mic-test.js','workspace.js','launcher.js', 'ui.js', 'vault.js','note-result.js','results.js','network.js','netwatch.js','handoff.js', 'voice.js'
 ]
 async function source(base, name) {
   const file = new URL(name, base)

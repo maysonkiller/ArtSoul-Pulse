@@ -4,11 +4,14 @@ import Foundation
 /// A custom URL scheme is public and does not authenticate the sending app.
 enum LaunchDraft: Equatable {
     case alarm(time: String, day: String)
+    case verify(AlarmTicket)
     case talk
 
     init?(url: URL) {
         let raw = url.absoluteString
-        guard url.baseURL == nil, raw.utf8.count <= 96 else { return nil }
+        guard url.baseURL == nil, raw.utf8.count <= 256 else { return nil }
+        if let ticket = AlarmTicket(raw: raw) { self = .verify(ticket); return }
+        guard raw.utf8.count <= 96 else { return nil }
         if raw == "artsoulpulse://talk" { self = .talk; return }
         let prefix = "artsoulpulse://alarm?"
         guard raw.hasPrefix(prefix) else { return nil }
@@ -50,6 +53,11 @@ enum LaunchDraft: Equatable {
         var result: [String: Any] = ["received": Int64(received.timeIntervalSince1970 * 1000)]
         switch self {
         case .talk: result["talk"] = true
+        case .verify(let request):
+            guard request.date > now else { return nil }
+            result["host"] = request.host
+            result["ticket"] = request.ticket
+            result["at"] = request.at
         case let .alarm(time, day):
             result["time"] = time
             result["day"] = day
@@ -73,6 +81,10 @@ enum LaunchDraft: Equatable {
                 const value = pending;
                 clear();
                 if (!value || !valid(value)) return '';
+                if (typeof value.ticket === 'string') {
+                    const {host, ticket, at} = value;
+                    return JSON.stringify({host, ticket, at});
+                }
                 return JSON.stringify(value.talk === true
                     ? {talk:true} : {time:value.time, day:value.day});
             }
@@ -88,4 +100,59 @@ enum LaunchDraft: Equatable {
         window.addEventListener('pagehide', clear);
     })();
     """
+}
+
+/// The browser may propose a particular Sites host, never a return URL or a
+/// command. An opaque ticket identifies one challenge and is not a credential.
+struct AlarmTicket: Equatable {
+    let host: String
+    let ticket: String
+    let at: Int64
+    var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
+
+    static func canonical(_ value: String) -> Bool {
+        value.utf8.count == 36 && value.range(
+            of: #"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"#,
+            options: .regularExpression) != nil
+    }
+
+    init?(raw: String) {
+        let start = "artsoulpulse://verify?host="
+        guard raw.utf8.count <= 256, raw.hasPrefix(start) else { return nil }
+        let fields = raw.dropFirst(start.count).split(separator: "&", omittingEmptySubsequences: false)
+        guard fields.count == 3, fields[1].hasPrefix("ticket="), fields[2].hasPrefix("at=") else { return nil }
+        let host = String(fields[0])
+        let ticket = String(fields[1].dropFirst(7))
+        let millis = fields[2].dropFirst(3)
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count == 4, labels[2] == "chatgpt", labels[3] == "site",
+              labels.prefix(2).allSatisfy({ part in
+                  (1...63).contains(part.utf8.count) && part.first != "-" && part.last != "-" &&
+                  part.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
+              }),
+              Self.canonical(ticket), millis.utf8.count == 13,
+              let at = Int64(millis), at > 0, String(at) == millis, at % 60_000 == 0 else { return nil }
+        self.host = host
+        self.ticket = ticket
+        self.at = at
+    }
+}
+
+/// Deadlines also use the monotonic clock so a clock change cannot renew a ticket.
+struct AlarmDelivery {
+    let offer: AlarmTicket
+    let received: Date
+    let deadline: ContinuousClock.Instant
+
+    init(_ offer: AlarmTicket, received: Date, instant: ContinuousClock.Instant = .now) {
+        self.offer = offer
+        self.received = received
+        self.deadline = instant + .seconds(600)
+    }
+
+    func accepts(_ request: PulseAlarmRequest, now: Date = Date(),
+                 instant: ContinuousClock.Instant = .now) -> Bool {
+        offer.ticket == request.ticket && request.at == offer.at && offer.date > now &&
+        now >= received && now.timeIntervalSince(received) < 600 && instant < deadline
+    }
 }

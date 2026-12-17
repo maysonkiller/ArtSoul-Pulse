@@ -600,7 +600,7 @@ const shortcutReturns = new WeakMap()
 const shortcutKey = 'pulse-alarm-shortcut-ready'
 
 export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.randomUUID(),
-    openInstalled,openShortcut=url=>window.location.assign(url)}) {
+    linked,offer,openInstalled,openShortcut=url=>window.location.assign(url)}) {
   const bridge = window.PulseAndroid
   const android = typeof bridge?.setAlarm === 'function'
   const native = window.webkit?.messageHandlers
@@ -640,7 +640,8 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     <p id="sleep-note" class="fine"></p>
     <p id="sleep-error" class="warning" role="alert" hidden></p>
     <p id="alarm-state" class="fine" role="status" hidden></p>
-    <button type="button" class="secondary" id="alarm-installed" hidden>${t('Открыть в установленном Pulse','Open in the installed Pulse app')}</button>
+    ${linked?'<button type="button" class="primary" id="alarm-linked">'+t('Открыть Pulse и сообщить результат','Open Pulse and report back')+'</button><p class="fine">'+t('Требуется установленный Pulse 0.10 на iOS 26+. Можно уточнить время голосом до перехода. После подтверждения в приложении подпись и время вернутся сюда.','Requires Pulse 0.10 on iOS 26+. Adjust the time before switching apps. After confirmation the signed time returns here.')+'</p>':''}
+    <button type="button" class="secondary" id="alarm-installed"  hidden>${t('Открыть в установленном Pulse','Open in the installed Pulse app')}</button>
     <button type="button" class="primary" id="alarm-set" hidden></button>
     <p class="fine" id="alarm-help"></p>
     <div id="shortcut-options" hidden>
@@ -705,7 +706,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     receipt.hidden=!ok
     panel.classList.toggle('scheduled',ok)
     wake.textContent=ok?wakeTime():''
-    if(kit)help.textContent=ok?t('Выбор нового времени не отменит этот будильник. Для отмены откройте «Будильники Pulse».','Choosing a new time keeps this alarm. To cancel it, open Pulse alarms.'):initialHelp
+    if(kit&&!offer)help.textContent=ok?t('Выбор нового времени не отменит этот будильник. Для отмены откройте «Будильники Pulse».','Choosing a new time keeps this alarm. To cancel it, open Pulse alarms.'):initialHelp
   }
   const checkClock=t('Браузер не видит результат. Проверьте будильник в «Часах» перед повтором.','The browser cannot verify the result. Check Clock before trying again.')
   function setupState(){
@@ -786,12 +787,33 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     try{openShortcut(link)}
     catch{report(t('Не удалось открыть «Команды». Проверьте имя Pulse Alarm и настройте команду заново.','Could not open Shortcuts. Check the Pulse Alarm name and reset setup.'))}
   }
+  if(kit&&offer){
+    panel.classList.add('return-alarm')
+    help.textContent=t('Проверьте адрес в окне iOS. На первом подключении запомните код сверки.','Check the site address in the iOS prompt. Remember the first connection code.')
+  }
+  const linkButton=linked?get('alarm-linked'):null
+  let linking=false
+  if(linkButton)linkButton.onclick=async()=>{
+    tick()
+    if(closed||!plan||plan.repeated||linking)return
+    const at=+plan.target
+    linking=true
+    linkButton.disabled=true
+    busy(true)
+    try{
+      await linked(at,text=>{if(!closed&&plan&&+plan.target===at)report(text)},()=>!closed&&plan&&+plan.target===at)
+    }finally{
+      linking=false
+      if(!closed){busy(false);tick()}
+    }
+  }
   function busy(value){
-    for(const input of [field,day,calendar,list,...offsets])input.disabled=value
+    for(const input of [field,day,calendar,list,...offsets])input.disabled=value||!!offer&&input!==list
     submit.disabled=value
   }
   function problem(message) {
     plan = null
+    if(linkButton)linkButton.disabled=true
     installed.hidden=true
     if(safari){ready.disabled=true;get('shortcut-target').textContent='';siriText('')}
     clearTimeout(timer)
@@ -813,10 +835,17 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   function actions(now) {
     const at=+plan.target
     const saved=confirmed.has(at)
+    if(linkButton)linkButton.disabled=linking||!!plan.repeated
     let reason=''
     if(kit) {
       submit.textContent=saved?t('Будильник установлен','Alarm scheduled'):t('Установить в iOS','Set iOS alarm')
       if(plan.repeated)reason=plan.manual
+      if(offer){
+        if(at!==offer.at)reason=t('Для поправки вернитесь к задаче в браузере и откройте Pulse снова.','Make your correction in the browser task and reopen Pulse.')
+        else if(!reason){
+          submit.textContent=saved?t('Проверить и сообщить','Verify and report'):t('Установить и сообщить','Set and report')
+        }
+      }
     } else if(safari) {
       get('shortcut-target').textContent=date.textContent
       updateSiri(now)
@@ -832,8 +861,8 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       reason||(!kit&&!safari&&plan.manual)].filter(Boolean).join(' ')
     if(note.textContent!==message)note.textContent=message
     note.hidden=!message
-    submit.disabled=!!(reason||saved||pending||handoff===at)
-    installed.hidden=!transfer(now)
+    submit.disabled=!!(reason||(saved&&!offer)||linking||pending||handoff===at)
+    installed.hidden=!!linked||!transfer(now)
     if(safari)ready.disabled=submit.disabled
   }
   function transfer(now){
@@ -883,7 +912,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     timer=setTimeout(tick,ms%1000||1000)
   }
   function preview(request,announce=false) {
-    if(pending||closed)return
+    if(pending||linking||closed)return
     if(safari)shortcutReturns.delete(window)
     if(!request)return problem(t('Укажите время подъёма.', 'Choose a wake-up time.'))
     try{
@@ -950,7 +979,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     if(submit.disabled)return note.textContent||status.textContent
     if(kit){
       observer?.invalidate()
-      pending={id:requestID(),at:+plan.target}
+      pending={id:requestID(),at:+plan.target,...(offer?{ticket:offer.ticket}:{})}
       busy(true)
       report(t('Ожидаю подтверждения iOS…','Waiting for iOS confirmation…'))
       const request=pending
@@ -1024,6 +1053,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       if(returning?.setup&&plan)setup.open=true
     }
   }
+  if(kit&&offer)for(const input of [field,day,calendar,...offsets])input.disabled=true
   const observer=kit?observeScheduled(requestID,set=>{
     if(closed||pending)return
     const wasSaved=plan&&confirmed.has(+plan.target)
@@ -1053,7 +1083,8 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   }
   cleanup.requestReview=review
   cleanup.shift=delta=>{
-    if(closed||pending||!plan||handoff===+plan.target||confirmed.has(+plan.target))
+    if(offer)return t('Исправьте время в браузере Pulse и снова откройте приложение.','Edit the time in the Pulse browser tab and reopen the app.')
+    if(closed||pending||linking||!plan||handoff===+plan.target||confirmed.has(+plan.target))
       return t('Можно сдвинуть только черновик. Проверьте уже установленные сигналы.','Only a pending draft can move. Check any scheduled alarms.')
     if(zone!==Intl.DateTimeFormat().resolvedOptions().timeZone)
       return t('Часовой пояс изменился. Укажите время заново.','Time zone changed. Choose a new time.')

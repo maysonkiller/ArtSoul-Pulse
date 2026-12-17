@@ -1,9 +1,9 @@
-# ArtSoul Pulse 0.9 for Android
+# ArtSoul Pulse 0.10 for Android
 
 These test builds require Android 11 or later, a current Android System WebView and a device screen lock. Check the APK checksum and use fictional test data first.
 
-- **Pulse Offline 0.9** (`app.artsoul.pulse.offline`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
-- **Pulse Connected 0.9** (`app.artsoul.pulse.online`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
+- **Pulse Offline 0.10** (`app.artsoul.pulse.offline`) runs without internet permission. Voice providers, external browsers and other apps may use their own network access.
+- **Pulse Connected 0.10** (`app.artsoul.pulse.online`) adds internet permission for optional ChatGPT sign-in and supported reference pages in a separate reader. Both builds can coexist and keep separate data. The main WebView loads only packaged files.
 
 To update versions 0.6 through 0.8, install the same variant with the same signing certificate over the existing installation. Keep the app installed during the update. Version 0.5 uses different IDs. Its journal and preferences stay in that separate installation until you uninstall it.
 

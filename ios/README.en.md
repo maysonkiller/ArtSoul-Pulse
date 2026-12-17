@@ -1,4 +1,4 @@
-# ArtSoul Pulse 0.9.0 for iPhone and iPad
+# ArtSoul Pulse 0.10.0 for iPhone and iPad
 
 [Русская инструкция](README.md)
 
@@ -49,6 +49,16 @@ The integration checks the ID and instant against pending Pulse alarms after a w
 The local WKWebView sets `PulseIOSAlarmKit` when runtime and build support it. Send `{id, at}` to `pulseSetAlarm` with a fresh UUID string and the target epoch milliseconds aligned to a whole minute. The `pulse-alarm` event returns that pair plus a status of `scheduled`, `cancelled`, `denied`, `stale` or `failed`. Only a matching `scheduled` reply verifies a pending record. `pulseShowAlarms.postMessage(null)` displays a native list. Confirmed removal emits `pulse-alarm-removed` with `{at}`. Matching request IDs never substitute for native approval.
 
 The PulseAlarmTests XCTest cases cover the 18 December 2026 target, stale or malformed input, time zone changes, duplicates, system mismatches and removal using a fake store.
+
+## Return a checked alarm to ChatGPT
+
+Use the installed app on iOS 26+ and your own private Site with the plugin. Ask ChatGPT to prepare an alarm, open the review link, verify the date and choose the installed Pulse app with reporting.
+
+1. Check the time, UTC offset and full destination host in the native dialog. Remember the eight-character first connection code. Cancel if the host is unfamiliar.
+2. Tap **Set and report**. Pulse reads the schedule again. When a matching alarm is present it opens your browser. Use the same account there and enter the code on the first connection. Keep that code out of the chat.
+3. Return to your conversation and ask to check the task. If the screen locks or the connection drops, check the Pulse alarms list first. Retry the original task at the same instant while still available. A matching alarm is reused.
+
+The check describes the schedule at that moment. It can change later. Each Site gets a separate signing key in passcode-protected device-only Keychain storage. The URL fragment contains a single-use ticket, the alarm instant and UTC offset, check time, public key and signature. Keep the link private. The signature identifies a paired key. The prototype does not use Apple app attestation.
 
 ## Language and voice
 

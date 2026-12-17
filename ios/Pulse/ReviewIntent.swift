@@ -25,7 +25,12 @@ final class Inbox {
     private(set) var received: Date?
     private var expiry: Task<Void, Never>?
 
+    func discardVerification() {
+        if let draft, case .launch(.verify(_)) = draft.value { _ = take() }
+    }
+
     func offer(_ value: Suggestion) {
+        host?.dropReceipt()
         expiry?.cancel()
         received = Date()
         draft = (value, .now + .seconds(90))

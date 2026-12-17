@@ -15,6 +15,9 @@ final class Gate: UIViewController {
     private var alarmChecks = Set<String>()
     private var alarmReview: PulseAlarmRequest?
     private var afterAlarmPrompt: (() -> Void)?
+    private var alarmDelivery: AlarmDelivery?
+    private var alarmReceipt: AlarmReceipt?
+    private var deliveryExpiry: Task<Void, Never>?
 #if PULSE_CONNECTED
     private let chat = ChatBridge()
     private var networkCheck: Task<Void, Never>?
@@ -41,7 +44,7 @@ final class Gate: UIViewController {
 #endif
     private var handlers: [String] {
         let local = ["pickPhone", "pulseListen", "pulseStopListening", "pulseLaunch"] + CapabilityRequest.allCases.map(\.rawValue) +
-            (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms", "pulseAlarmStatus"])
+            (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms", "pulseAlarmStatus", "pulseDropReceipt"])
 #if PULSE_CONNECTED
         return local + ["pulsePlan"]
 #else
@@ -161,6 +164,8 @@ final class Gate: UIViewController {
         context?.invalidate()
         context = nil
         ready = false
+        dropReceipt()
+        Inbox.shared.discardVerification()
         alarmChecks.removeAll()
         alarmReview = nil
         afterAlarmPrompt = nil
@@ -229,9 +234,18 @@ final class Gate: UIViewController {
     func deliverSuggestion() {
         guard alarmReview == nil, active, ready, let web, web.url == Assets.entry,
               let received = Inbox.shared.received, let item = Inbox.shared.take() else { return }
+        dropReceipt()
         switch item {
         case .launch(let draft):
             guard let detail = draft.detail(received: received) else { return }
+            if case .verify(let offer) = draft {
+                let delivery = AlarmDelivery(offer, received: received)
+                alarmDelivery = delivery
+                deliveryExpiry = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(600)) } catch { return }
+                    if !Task.isCancelled { self?.dropReceipt() }
+                }
+            }
             send("pulse-preview", value: detail)
         case .review(let text):
             send("gala-input", value: text)
@@ -239,6 +253,14 @@ final class Gate: UIViewController {
             // Navigation only. Starting the microphone always requires local consent.
             web.evaluateJavaScript("window.dispatchEvent(new Event('pulse-talk'))", completionHandler: nil)
         }
+    }
+
+    /// Neither a web message nor a previous account can create a signing destination.
+    func dropReceipt() {
+        deliveryExpiry?.cancel()
+        deliveryExpiry = nil
+        alarmDelivery = nil
+        alarmReceipt = nil
     }
 
     private func cancelVoice() {
@@ -297,11 +319,13 @@ final class Gate: UIViewController {
         }
     }
 
-    private func leavePulse(for url: URL, fallback: URL? = nil) {
+    private func leavePulse(for url: URL, fallback: URL? = nil, alarmReturn: Bool = false) {
         lock()
         UIApplication.shared.open(url, options: [:]) { [weak self] opened in
             guard !opened, let self, self.web == nil, self.context == nil else { return }
-            if let fallback, self.active {
+            if alarmReturn {
+                self.status.text = String(localized: "The alarm was saved. To retry reporting, open the same task in your browser.")
+            } else if let fallback, self.active {
                 self.leavePulse(for: fallback)
             } else {
                 self.status.text = String(localized: "iOS could not open this link. Check that the app is available.")
@@ -368,6 +392,7 @@ extension Gate: WKNavigationDelegate {
             if ready { installScripts(browser.configuration.userContentController) }
 #endif
             cancelVoice()
+            dropReceipt()
             alarmChecks.removeAll()
             ready = false
             browser.isHidden = true
@@ -406,6 +431,10 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let browser = web,
               message.webView === browser, browser.url == Assets.entry else { return }
+        if message.name == "pulseDropReceipt" {
+            if message.body is NSNull { dropReceipt() }
+            return
+        }
         if message.name == "pulseAlarmStatus" {
             guard let check = PulseAlarmCheck(body: message.body), alarmChecks.count < 8 else { return }
             alarmChecks.insert(check.id)
@@ -451,7 +480,10 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
                 self.cancelVoice()
                 if action == "usage" {
                     self.leavePulse(for: URL(string: "https://chatgpt.com/settings/usage")!)
-                } else { self.chat.receive(body) }
+                } else {
+                    self.dropReceipt()
+                    self.chat.receive(body)
+                }
             }
             return
         }
@@ -641,11 +673,32 @@ private extension Gate {
         perform(self)
     }
 
+    func currentAlarm(_ request: PulseAlarmRequest) -> Bool {
+        request.current() && (request.ticket == nil || alarmDelivery?.accepts(request) == true)
+    }
+
     func finishAlarm(_ request: PulseAlarmRequest, _ result: PulseAlarmRequest.Result) {
         withAlarmSession(request) { gate in
             gate.alarmReview = nil
             gate.afterAlarmPrompt = nil
+            let signed = gate.alarmReceipt
+            gate.alarmReceipt = nil
+            if result == .scheduled, request.ticket != nil {
+                // A lock, changed account, expiry or another link revokes consent.
+                gate.dropReceipt()
+                guard let signed, let store = gate.alarmStore,
+                      let records = try? store.pending(),
+                      let callback = try? signed.callback(for: request, result: result, records: records)
+                else {
+                    gate.send("pulse-alarm", value: request.detail(.failed))
+                    return
+                }
+                gate.send("pulse-alarm", value: request.detail(.scheduled))
+                gate.leavePulse(for: callback, alarmReturn: true)
+                return
+            }
             gate.send("pulse-alarm", value: request.detail(result))
+            gate.deliverSuggestion()
         }
     }
 
@@ -655,28 +708,45 @@ private extension Gate {
             if alarmReview?.id != request.id { send("pulse-alarm", value: request.detail(.failed)) }
             return
         }
-        guard request.current() else {
+        guard currentAlarm(request) else {
             send("pulse-alarm", value: request.detail(.stale))
             return
         }
         cancelVoice()
+        var label = PulseAlarmRequest.label(request.date, zone: request.zone)
+        var buttonTitle = String(localized: "Set alarm")
+        if let delivery = alarmDelivery, request.ticket != nil {
+            guard let receipt = try? AlarmReceipt.prepare(delivery) else {
+                send("pulse-alarm", value: request.detail(.failed))
+                return
+            }
+            alarmReceipt = receipt
+            buttonTitle = String(localized: "Set and report")
+            label += "\n\n" + String(localized: "Return the signed alarm time and check time in your browser to")
+            label += "\n" + delivery.offer.host
+            label += "\n\n" + String(localized: "First connection code") + "  " + receipt.fingerprint
+        } else { dropReceipt() }
         alarmReview = request
         let question = UIAlertController(
             title: String(localized: "Set a one-time Pulse alarm?"),
-            message: PulseAlarmRequest.label(request.date, zone: request.zone),
+            message: label,
             preferredStyle: .alert
         )
         question.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) {
             [weak self] _ in self?.finishAlarm(request, .cancelled)
         })
-        question.addAction(UIAlertAction(title: String(localized: "Set alarm"), style: .default) {
+        question.addAction(UIAlertAction(title: buttonTitle, style: .default) {
             [weak self] _ in
             guard let self, self.alarmReview == request else { return }
             self.afterDismissal { gate in
                 guard gate.alarmReview == request else { return }
-                guard gate.active, request.current() else { gate.finishAlarm(request, .stale); return }
+                guard gate.active, gate.currentAlarm(request) else { gate.finishAlarm(request, .stale); return }
+                if request.ticket != nil {
+                    guard let signer = gate.alarmReceipt else { gate.finishAlarm(request, .stale); return }
+                    do { try signer.keepKey() } catch { gate.finishAlarm(request, .failed); return }
+                }
                 Task { @MainActor [weak gate] in
-                    guard let gate, gate.active, gate.alarmReview == request else {
+                    guard let gate, gate.active, gate.alarmReview == request, gate.currentAlarm(request) else {
                         gate?.finishAlarm(request, .cancelled)
                         return
                     }
@@ -700,7 +770,7 @@ private extension Gate {
             guard let self, self.alarmReview == request else { return }
             do {
                 let result = try await store.scheduleOnce(request) {
-                    self.active && self.ready && self.alarmReview == request && request.current()
+                    self.active && self.ready && self.alarmReview == request && self.currentAlarm(request)
                 }
                 self.finishAlarm(request, result)
             } catch { self.finishAlarm(request, .failed) }

@@ -49,3 +49,7 @@
 "Choose a future time today or tomorrow and try again." = "Выберите время, которое ещё не наступило, сегодня или завтра.";
 "Review your alarm in Pulse. It has not been set yet." = "Проверьте время в Pulse. Будильник ещё не установлен.";
 "Prepare an Alarm" = "Подготовить будильник";
+"Set and report" = "Установить и сообщить";
+"Return the signed alarm time and check time in your browser to" = "Передать время сигнала и проверки с подписью через браузер на сайт";
+"First connection code" = "Код первого подключения";
+"The alarm was saved. To retry reporting, open the same task in your browser." = "Будильник сохранён. Чтобы повторить передачу результата, откройте ту же задачу в браузере.";

@@ -86,6 +86,22 @@ test('a handoff waits for the personal gate and only a matching native receipt c
  assert.equal(consumed,2)
  assert.equal(audio.length,0)
  assert.equal(posted.length,1)
+ // A signed receipt can be requested for an already existing alarm. Never
+ // schedule automatically or let the preview mix a different date and ticket.
+ const ticket=crypto.randomUUID()
+ draft={host:'private-demo.test-01.'+['chatgpt','site'].join('.'),ticket,at:expected}
+ emit('pulse-handoff')
+ await until('#alarm-time')
+ assert.equal($('#alarm-time').disabled,true)
+ assert.equal(posted.length,1)
+ emit('pulse-alarm-status',{...requests.at(-1),status:'ok',alarms:[expected]})
+ assert.equal($('#alarm-set').disabled,false)
+ $('#alarm-set').click()
+ assert.equal(posted.length,2)
+ assert.equal(posted[1].at,expected)
+ assert.equal(posted[1].ticket,ticket)
+ emit('pulse-alarm',{...posted[1],status:'cancelled'})
+ assert.equal($('#alarm-time').disabled,true)
  assert.deepEqual(errors,[])
  emit('gala-lock')
 })

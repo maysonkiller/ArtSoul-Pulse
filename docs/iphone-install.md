@@ -1,14 +1,14 @@
-# Как открыть Pulse 0.9.0 на iPhone
+# Как открыть Pulse 0.10.0 на iPhone
 
 [English](#english) · [Будильник через «Команды»](iphone-alarm-shortcut.md)
 
-[Голосовой чат](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=chat) · [Мой ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=account) · [Защита журнала](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=protect) · [Настройка голоса](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=listen)
+[Голосовой чат](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=chat) · [Мой ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=account) · [Защита журнала](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=protect) · [Настройка голоса](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=listen)
 
 **Без Mac** откройте Pulse в Safari. Можно говорить с локальным помощником и войти в личный профиль через ChatGPT Sites. Для ответов моделей внутри Pulse и системного будильника AlarmKit нужна подписанная нативная сборка Connected. [Собрать её на Mac](#mac-и-xcode) можно с бесплатной Personal Team.
 
 ## Веб-версия в Safari
 
-1. Откройте [Pulse 0.9.0](https://maysonkiller.github.io/ArtSoul-Pulse/v09/) в **Safari**. Если вы перешли из чата, выберите «Открыть в Safari».
+1. Откройте [Pulse 0.10.0](https://maysonkiller.github.io/ArtSoul-Pulse/v10/) в **Safari**. Если вы перешли из чата, выберите «Открыть в Safari».
 2. Нажмите **Поделиться**. В некоторых версиях Safari кнопка находится в меню **…**.
 3. Выберите **На экран «Домой»**. Если доступно, включите **Открыть как веб-приложение**. Нажмите **Добавить**.
 
@@ -16,7 +16,7 @@
 
 ### Войти в профиль Pulse
 
-Откройте [Мой ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=account) → **Продолжить с ChatGPT**. На отдельном сайте Pulse в ChatGPT Sites проверьте, какой аккаунт выбран. Если нужно войти, используйте страницу OpenAI. Для базового профиля Pro не нужен. Если Sites недоступен для этого аккаунта, команды в гостевой версии остаются доступны.
+Откройте [Мой ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=account) → **Продолжить с ChatGPT**. На отдельном сайте Pulse в ChatGPT Sites проверьте, какой аккаунт выбран. Если нужно войти, используйте страницу OpenAI. Для базового профиля Pro не нужен. Если Sites недоступен для этого аккаунта, команды в гостевой версии остаются доступны.
 
 Задайте фразу и PIN для локального журнала. Профиль использует проверенный идентификатор без адреса почты. У разных аккаунтов отдельные журналы. Проверка личности не разрешает сайту расходовать тариф. Чтобы выйти, выберите **Мой ChatGPT → Выйти из аккаунта на сайте**. Кнопка **Открыть ChatGPT** открывает сам ChatGPT с вашими чатами отдельно.
 
@@ -24,7 +24,7 @@
 
 1. В приложении ChatGPT для iPhone откройте профиль Dot → **Customize → Plugins**. Проверьте доступность плагина Pulse и подключите его. Плагин можно [создать отдельно для себя](../dot-starter/). Если его нет, откройте в Pulse **Мой ChatGPT → Разговаривать с Dot или ChatGPT Live → Скопировать для Dot** и вставьте инструкцию в чат.
 2. Во время звонка Dot или разговора в ChatGPT Live скажите «Через Pulse подготовь будильник на завтра на пять утра и дай ссылку». Если потребуется подтверждение в ChatGPT, используйте экран. Для фонового разговора в ChatGPT включите **Settings → Voice → Background conversations**.
-3. Откройте ссылку из ответа или [пример на 05:00](https://maysonkiller.github.io/ArtSoul-Pulse/v09/#alarm?time=05%3A00&day=tomorrow). День рассчитывается при открытии. Проверьте дату и отсчёт. Нажмите **Открыть в установленном Pulse**, если у вас есть приложение 0.9. На iOS 26+ после разблокировки проверьте данные, нажмите **Установить в iOS** и подтвердите действие. После проверки записи в AlarmKit на главной появится **Следующий будильник Pulse** и время до подъёма. Нажмите **Все** для просмотра списка. Ссылка сама по себе сигнал не ставит.
+3. Откройте ссылку из ответа или [пример на 05:00](https://maysonkiller.github.io/ArtSoul-Pulse/v10/#alarm?time=05%3A00&day=tomorrow). День рассчитывается при открытии. Проверьте дату и отсчёт. Нажмите **Открыть в установленном Pulse**, если у вас есть приложение 0.9. На iOS 26+ после разблокировки проверьте данные, нажмите **Установить в iOS** и подтвердите действие. После проверки записи в AlarmKit на главной появится **Следующий будильник Pulse** и время до подъёма. Нажмите **Все** для просмотра списка. Ссылка сама по себе сигнал не ставит.
 
 ## Микрофон, разговор и задачи
 
@@ -90,11 +90,11 @@ API-ключ не требуется. Запросы могут расходов
 
 ## English
 
-[Voice chat](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=chat) · [My ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=account) · [Protect local history](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=protect) · [Voice setup](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=listen)
+[Voice chat](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=chat) · [My ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=account) · [Protect local history](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=protect) · [Voice setup](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=listen)
 
 ### Safari
 
-Open [Pulse 0.9.0](https://maysonkiller.github.io/ArtSoul-Pulse/v09/) in Safari and choose **Share → Add to Home Screen**. Enable **Open as Web App** when offered, then tap **Add**. Go to [My ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=account) → **Continue with ChatGPT**. This opens a separate Pulse site hosted on ChatGPT Sites. Check your account and sign in on OpenAI’s page when prompted. Set a local passphrase and PIN.
+Open [Pulse 0.10.0](https://maysonkiller.github.io/ArtSoul-Pulse/v10/) in Safari and choose **Share → Add to Home Screen**. Enable **Open as Web App** when offered, then tap **Add**. Go to [My ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=account) → **Continue with ChatGPT**. This opens a separate Pulse site hosted on ChatGPT Sites. Check your account and sign in on OpenAI’s page when prompted. Set a local passphrase and PIN.
 
 Basic sign-in requires access to Sites and works without Pro. Each Pulse profile uses a verified identifier without your email address and has its own local journal. This sign-in grants no permission to spend your allowance. Select **Sign out of this site** to exit. Choose **Open ChatGPT** to use voice in an existing conversation.
 
@@ -102,7 +102,7 @@ Basic sign-in requires access to Sites and works without Pro. Each Pulse profile
 
 In the ChatGPT mobile app, check your dot’s **Customize → Plugins**. Connect Pulse if available, [create a personal plugin](../dot-starter/), or use **My ChatGPT → Talk with Dot or ChatGPT Live → Copy for Dot** and paste the instructions into chat. Call your dot or ask ChatGPT Live “Use Pulse to prepare a 5 AM alarm for tomorrow and give me the link.” Approve on screen when prompted.
 
-Open the link or [try this example](https://maysonkiller.github.io/ArtSoul-Pulse/v09/#alarm?time=05%3A00&day=tomorrow). The device resolves “tomorrow” when you open it. Check the date and countdown. If you have Pulse 0.9, tap **Open in the installed Pulse app**. On iOS 26+, unlock the phone, review the details, select **Set iOS alarm** and confirm. Check the **Next Pulse alarm** countdown on the home screen and tap **View all** to check the list. The link opens a preview only.
+Open the link or [try this example](https://maysonkiller.github.io/ArtSoul-Pulse/v10/#alarm?time=05%3A00&day=tomorrow). The device resolves “tomorrow” when you open it. Check the date and countdown. If you have Pulse 0.9, tap **Open in the installed Pulse app**. On iOS 26+, unlock the phone, review the details, select **Set iOS alarm** and confirm. Check the **Next Pulse alarm** countdown on the home screen and tap **View all** to check the list. The link opens a preview only.
 
 ### Hands-free chat in Pulse
 

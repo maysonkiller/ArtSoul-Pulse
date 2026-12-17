@@ -29,14 +29,20 @@ struct PulseAlarmCheck {
 struct PulseAlarmRequest: Equatable {
     let id: String
     let at: Int64
+    let ticket: String?
     let zone: TimeZone
     // Native approval must precede the page's 90-second response deadline.
     let expires: ContinuousClock.Instant = .now + .seconds(85)
     var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 
     init?(body: Any, zone: TimeZone = .current) {
-        guard let fields = body as? [String: Any], fields.count == 2,
-              let id = fields["id"] as? String, id.utf8.count == 36,
+        guard let fields = body as? [String: Any] else { return nil }
+        if fields.count == 3, let ticket = fields["ticket"] as? String, AlarmTicket.canonical(ticket) {
+            self.ticket = ticket
+        } else if fields.count == 2 {
+            self.ticket = nil
+        } else { return nil }
+        guard let id = fields["id"] as? String, id.utf8.count == 36,
               let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id.lowercased(),
               let number = fields["at"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID()
         else { return nil }

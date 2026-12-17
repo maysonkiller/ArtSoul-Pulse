@@ -1,20 +1,28 @@
-# ArtSoul Pulse 0.9.0
+# ArtSoul Pulse 0.10.0
 
 A voice assistant prototype for Android, iOS and the web. [Русское руководство](README.md) · [MIT](LICENSE)
 
+## Results in a conversation
+
+Use a private Pulse plugin with the database and queue enabled. A standalone preview link or the stateless Dot starter cannot receive results. Ask Dot or Live to save a test note using Pulse. On your phone, follow the plugin link, unlock the journal and choose **Save and report**. The browser reads the encrypted note back before reporting `saved_local`.
+
+For alarms use signed Pulse 0.10 on iOS 26+. Review the time in the browser, open Pulse and check the destination. On first use remember the 8-character code from the native dialog. Choose **Set and report** and enter the code on your own site. This pairs one key per owner until unlinked. The signature proves possession of the paired key without Apple attestation. The challenge lasts up to ten minutes, within the 30-minute task lifetime. Retry using the original link before it expires. Verify the schedule before retrying.
+
+Return to the conversation and say “Check the Pulse result” if needed. `pulse_status` takes the original `id` and optional `waitSeconds` from 0 to 12. A request cannot initiate a new voice turn. Only `scheduled` confirms a signed observation of the iPhone schedule at the recorded time. Later changes and ringing are unknown. Android Clock does not return this proof.
+
 ## Get started
 
-[Voice chat](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=chat) · [My ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=account) · [Protect local history](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=protect) · [Voice setup](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=listen)
+[Voice chat](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=chat) · [My ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=account) · [Protect local history](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=protect) · [Voice setup](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=listen)
 
 | Platform | How to start |
 | --- | --- |
-| [Web edition](https://maysonkiller.github.io/ArtSoul-Pulse/v09/) in Safari or Chrome | For local commands, select **Voice setup → Enable voice → Hands-free chat**. For a personal profile, select **My ChatGPT → Continue with ChatGPT**. |
+| [Web edition](https://maysonkiller.github.io/ArtSoul-Pulse/v10/) in Safari or Chrome | For local commands, select **Voice setup → Enable voice → Hands-free chat**. For a personal profile, select **My ChatGPT → Continue with ChatGPT**. |
 | [Android 11+](android/README.en.md) | Choose **Connected** to use your ChatGPT account or **Offline** to run without internet permission. Before installing an APK, verify the version and checksum. Keep Play Protect on. |
 | [iPhone and iPad](docs/iphone-install.md#english) | To add the web app, choose **Share → Add to Home Screen** in Safari. To sign in to ChatGPT inside Pulse, build **Connected** with Xcode 26 on a Mac for iOS or iPadOS 17+. A free [Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/) lets you test on your own device with a seven-day provisioning profile. |
 
 ## Sign in on the web
 
-Open [My ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v09/?open=account) and tap **Continue with ChatGPT**. This opens a separate Pulse site hosted on ChatGPT Sites. Check the selected account and use your usual sign-in method on OpenAI’s page. Set up a separate passphrase and PIN for this local journal. Basic sign-in does not require Pro. Access to Sites depends on the account and workspace.
+Open [My ChatGPT](https://maysonkiller.github.io/ArtSoul-Pulse/v10/?open=account) and tap **Continue with ChatGPT**. This opens a separate Pulse site hosted on ChatGPT Sites. Check the selected account and use your usual sign-in method on OpenAI’s page. Set up a separate passphrase and PIN for this local journal. Basic sign-in does not require Pro. Access to Sites depends on the account and workspace.
 
 The Pulse profile uses a verified user identifier and contains no email address. Each account’s journal stays separate from the guest web app, other users and native installations. A changed account or a failed session check requires verification again. Select **My ChatGPT → Sign out of this site** to leave. Web sign-in verifies identity only. It grants no permission to spend your ChatGPT allowance.
 
@@ -22,7 +30,7 @@ The Pulse profile uses a verified user identifier and contains no email address.
 
 In the ChatGPT mobile app, open your [Dot](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) profile and check **Customize → Plugins**. Connect Pulse if it is available to your account. Start a call with your dot or ask [ChatGPT Live](https://help.openai.com/en/articles/20001274-chatgpt-voice) to use the available plugin. For background conversations in ChatGPT, enable **Settings → Voice → Background conversations**.
 
-Say “Use Pulse to prepare a 5 AM alarm for tomorrow and give me the link.” Open the [example preview](https://maysonkiller.github.io/ArtSoul-Pulse/v09/#alarm?time=05%3A00&day=tomorrow) on your phone. The phone resolves “tomorrow” when you open the link. Check the date and countdown. If you have Pulse 0.9 installed, select **Open in the installed Pulse app** and confirm there. Opening a link alone does not schedule an alarm.
+Say “Use Pulse to prepare a 5 AM alarm for tomorrow and give me the link.” Open the [example preview](https://maysonkiller.github.io/ArtSoul-Pulse/v10/#alarm?time=05%3A00&day=tomorrow) on your phone. The phone resolves “tomorrow” when you open the link. Check the date and countdown. If you have Pulse 0.10 installed, select **Open in the installed Pulse app** and confirm there. Opening a link alone does not schedule an alarm.
 
 Plugins require separate setup. If you don’t have one, select **My ChatGPT → Talk with Dot or ChatGPT Live → Copy for Dot** and paste the instructions into your chat. You can [create a personal plugin](dot-starter/) on your own Site. Sharing a Site link does not share the plugin.
 
@@ -90,4 +98,4 @@ Use Node.js 24 and npm. Run `npm ci --ignore-scripts`, then `npm test` and `npm 
 
 The static build shows the Sites sign-in button only when you configure `PULSE_PUBLIC_LOGIN` with the published URL of your Site. Without that setting, a standalone build runs in guest mode.
 
-The public worker defaults to no trusted identity. For a private deployment, set your hosted URL in worker/index.js, bind DB, apply drizzle/0000_pulse.sql and require an identity-verifying gateway that replaces the user header and prevents direct access. Only then enable the boolean TRUSTED_INGRESS flag. Queue tasks expire after 30 minutes and selected image codes after ten minutes. Later requests clean up expired data. Shared images may remain in chat. Your passphrase and PIN protect the local journal only. Never provide real payment details, passwords or codes in commands. Review links, phone numbers and draft recipients on the device.
+The public worker defaults to no trusted identity. For a private deployment, set your hosted URL in worker/index.js, bind DB, apply drizzle/0000_pulse.sql + drizzle/0001_receipt.sql and require an identity-verifying gateway that replaces the user header and prevents direct access. Only then enable the boolean TRUSTED_INGRESS flag. Queue tasks expire after 30 minutes and selected image codes after ten minutes. Later requests clean up expired data. Shared images may remain in chat. Your passphrase and PIN protect the local journal only. Never provide real payment details, passwords or codes in commands. Review links, phone numbers and draft recipients on the device.

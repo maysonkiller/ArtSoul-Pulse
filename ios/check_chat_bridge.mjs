@@ -128,3 +128,15 @@ test('handoff waits for consumption, expires, clears on lock and never requests 
   assert.equal(take(),'')
   assert.equal(signals,5)
 })
+
+test('verified alarm previews deliver only the review tuple, once and without a callback URL',()=>{
+  const swift=readFileSync(new URL('./Pulse/LaunchDraft.swift',import.meta.url),'utf8')
+  const source=swift.match(/static let script = """\n([\s\S]*?)\n    """/)?.[1]
+  assert.ok(source)
+  const window=new EventTarget()
+  runInNewContext(source,{window,Event,Date,setTimeout(){}})
+  const now=Date.now(),offer={host:'pulse.test-123.chatgpt.site',ticket:crypto.randomUUID(),at:Math.ceil(now/60000)*60000}
+  window.dispatchEvent(new CustomEvent('pulse-preview',{detail:{received:now,...offer,auto:true,callback:'https://example.org/'}}))
+  assert.deepEqual(JSON.parse(window.PulseHandoff.take()),offer)
+  assert.equal(window.PulseHandoff.take(),'')
+})
