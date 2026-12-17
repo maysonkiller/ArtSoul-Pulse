@@ -13,7 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: pulse-ios-${{ github.ref }}
+  # A pending build of an older revision must not block a release candidate.
+  group: pulse-ios-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -81,6 +82,9 @@ jobs:
           test -f "$app/www/index.html"
           test -f "$app/www/alarm.js"
           test ! -f "$app/embedded.mobileprovision"
+          for file in ../www/*.js; do
+            cmp "$file" "$app/www/$(basename "$file")"
+          done
           plutil -extract NSAlarmKitUsageDescription raw -o - "$app/Info.plist" | grep -q .
           test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Info.plist")" = "$(python3 -c 'import json;print(json.load(open("../package.json"))["version"])')"
           xcrun lipo "$app/Pulse" -verify_arch arm64
