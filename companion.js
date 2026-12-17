@@ -1,8 +1,9 @@
-import {guard, interpret, labels, screenFor} from './core.js'
+import {guard, interpret, isOpenRequest, labels, normalizeRequest, screenFor, telegramSearch} from './core.js'
 import {resolveAlarm, sleepDuration} from './alarm.js'
 import {controlFor} from './controls.js'
 import {icon} from './ui.js'
-import {assistantName, isEN, lang, locale, stripName, t} from './locale.js'
+import {workspaceCommand} from './workspace.js'
+import {assistantName, isEN, lang, locale, t, wakeMatch} from './locale.js'
 
 const tips = isEN ? [
   'Pick a color. Can you find five shades of it around you in five minutes? Take a close-up of each one to make a palette for today.',
@@ -19,8 +20,8 @@ const music = {
   energy:[/взбодр|бодрост|энерги|energ|wake up|upbeat|dance/, t('солнечный фанк','upbeat funk'), t('танцевальный соул','dance soul')]
 }
 const help = t(
-  'Могу подсказать время, предложить идею или подготовить команду. Скажите «Погода в Казани», «Поставь будильник на 7 утра» или «Заметка, купить краски». Команды с подтверждением покажу на экране.',
-  'I can tell you the time, suggest an activity or help with a Pulse command. Try “Weather in London”, “Set an alarm for 7 AM” or “Note, buy paint”. When a command needs your approval, I’ll show it on screen.'
+  'Скажите «Открой YouTube Music», «Открой камеру» или «Поставь будильник на 7 утра». Перед звонком или отправкой сообщения нужно ваше подтверждение.',
+  'Try “Open YouTube Music”, “Open the camera” or “Set an alarm for 7 AM”. Calls and messages need your confirmation.'
 )
 const screens = {
   clock:t('Журнал','History'), home:t('Главная','Home'), inbox:t('Входящие','Inbox'),
@@ -45,16 +46,31 @@ const normalize = text => text.trim().toLowerCase().replace(/ё/g, 'е').replace
   .replace(/[.!?…]+$/, '').replace(/\s+/g, ' ').trim()
 
 function taskFor(text) {
-  const cmd = normalize(stripName(text)).replace(/^(?:(?:галя|точка)[, ]+)?(?:(?:через )?(?:пульс|pulse)[, ]+)?/, '')
+  const command = normalizeRequest(text)
+  const cmd = normalize(command)
   if (Object.hasOwn(internal, cmd)) return {text, title:internal[cmd], value:''}
+  if (/^(?:настрой голос|проверь микрофон|тест микрофона|голос|микрофон|voice setup|check microphone|test microphone)$/.test(cmd)) {
+    return {text, title:t('Настройка голоса', 'Voice setup'), value:''}
+  }
+  const work = workspaceCommand(command)
+  if (work) return {text, title:t('Задача для ИИ', 'AI task'), value:work.text}
   const screen = screenFor(text)
-  if (screen) return {text, title:screens[screen] || labels[screen], value:''}
+  if (screen) return {text, kind:screen, title:screens[screen] || labels[screen], value:''}
+  const search = telegramSearch(text)
+  if (search !== null) return {text, title:labels.telegram, value:search}
   const {kind, value} = interpret(text)
   const detail = kind !== 'alarm' ? value : value.startsWith('+') ? t('Через ', 'In ') + Number(value) + t(' мин.', ' min')
     : value.replace('tomorrow ', t('Завтра в ', 'Tomorrow at ')).replace('today ', t('Сегодня в ', 'Today at '))
-  const task = {text, title:labels[kind], value:detail}
+  const task = {text, kind, title:labels[kind], value:detail}
   if (kind === 'alarm' && value) task.alarmValue = value
   return task
+}
+
+// Only a complete user request to open a known destination, without a
+// recipient, search, draft or other payload, can bypass the preview.
+function directOpen(text, task) {
+  return task?.text === text && task.value === '' && isOpenRequest(text) &&
+    ['camera','photo','video','audio','youtube','music','apple','sms','telegram'].includes(task.kind)
 }
 
 // Anchor a relative phrase at the user turn, even if the review happens after midnight.
@@ -100,8 +116,10 @@ export function createDialogue() {
   let name = '', last = '', context = '', index = 0, offer = '', alarmCard
   return (input, {now = new Date(), useModel = false, previousAnswer, quick} = {}) => {
     guard(input)
-    const raw = stripName(input.trim()).trim()
+    const raw = wakeMatch(input) ?? wakeMatch(input, 'Галя') ?? wakeMatch(input, 'Гала') ??
+      wakeMatch(input, 'Galya') ?? wakeMatch(input, 'Gala') ?? input.trim()
     const q = normalize(raw)
+    const command = normalize(normalizeRequest(input))
     const pending = offer, previous = context, previousAlarm = alarmCard
     context = offer = ''
     alarmCard = undefined
@@ -118,9 +136,9 @@ export function createDialogue() {
         alarmCard = turn.task
         return turn
       }
-      return {answer:t('Проверьте команду и нажмите на неё, чтобы продолжить.', 'Review the command, then tap it to continue.'), task}
+      return {answer:t('Нажмите «' + task.title + '», чтобы проверить команду.', 'Tap “' + task.title + '” to review this command.'), task}
     }
-    if (/^(?:стоп|хватит|отмена|отмени|остановись|замолчи|заверши(?:ть)? (?:диалог|разговор)|выключи микрофон|stop|stop listening|stop talking|cancel|quiet|(?:end|stop|close) (?:the )?(?:chat|conversation|voice chat)|turn off (?:the )?(?:mic|microphone))$/.test(q)) {
+    if (/^(?:стоп|хватит|отмена|отмени|остановись|замолчи|заверши(?:ть)? (?:диалог|разговор)|выключи микрофон|stop|stop listening|stop talking|cancel|quiet|(?:end|stop|close) (?:the )?(?:chat|conversation|voice chat)|turn off (?:the )?(?:mic|microphone))$/.test(command)) {
       return {answer:t('Микрофон выключен.', 'The microphone is off.'), end:true, silent:true}
     }
     if (/^(?:пока|до встречи|до свидания|спокойной ночи|на этом все|bye|goodbye|good night|see you(?: later)?|that's all)$/.test(q)) {
@@ -157,7 +175,7 @@ export function createDialogue() {
       if (pattern.test(q)) return reply(prompt, topic)
     }
     if (/^(?:помощь|помоги|что (?:ты )?умеешь|что (?:ты )?можешь|как (?:это работает|ты работаешь)|какие есть команды|примеры команд|help|help me|what can you do(?: for me)?|how (?:does this|do you) work|how can you help(?: me)?)$/.test(q)) return reply(help)
-    if (!q || q === normalize(assistantName()) || screenFor(raw) === 'companion') {
+    if (!q || /^(?:алло|алле|галя|гала|gala|galya)$/.test(command) || q === normalize(assistantName()) || screenFor(raw) === 'companion') {
       return reply(t('Я на связи. О чём хочется поговорить?', 'I’m here. What would you like to talk about?'))
     }
     // “Call me Ana” is an introduction, whereas “call Ana” is a command.
@@ -194,7 +212,12 @@ export function createDialogue() {
     }
     let problem
     try { return preview(taskFor(input.trim())) } catch (error) { problem = error.message }
-    if (/^(?:открой|открыть|позвони|набери|погода|заметка|запомни|переведи|смс|сайт|письмо|телеграм|пост|разбуди|(?:поставь |установи |заведи )?будильник|open|call|dial|weather|note|translate|sms|website|email|telegram|post|wake me|(?:set (?:an )?)?alarm)(?: |$)|^(?:https?:|\{|\+?\d)/.test(q)) {
+    // Keep an invalid recipient or an unsupported message body out of a
+    // connected model too. Only the phone's messaging app can send it.
+    if (/^(?:отправь|пошли|сообщение|напиши (?:смс|сообщение|письмо)|send|text|message|(?:write|draft) (?:an? )?(?:text|message|email))(?:[\s,:]|$)/.test(command)) {
+      return reply(t('Скажите «Открой сообщения». Получателя и текст укажите на телефоне.', 'Say “Open Messages”. Choose the recipient and write the message on your phone.'))
+    }
+    if (/^(?:открой|открыть|позвони|набери|погода|заметка|запомни|переведи|смс|сайт|письмо|телеграм|пост|разбуди|(?:поставь |установи |заведи )?будильник|open|call|dial|weather|note|translate|sms|website|email|telegram|post|wake me|(?:set (?:an )?)?alarm)(?: |$)|^(?:https?:|\{|\+?\d)/.test(command)) {
       return reply(problem)
     }
 
@@ -296,7 +319,8 @@ const states = isEN ? {
 }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-export function mountCompanion(root, {back, notify, execute, listen, speak, stopVoice, quick, startStandby, connectChat, chatModel}) {
+export function mountCompanion(root, {back, notify, execute, listen, speak, stopVoice, quick, startStandby, connectChat, chatModel,
+  canListen = () => true, canAutoListen = canListen, openVoiceSetup, localSpeech}) {
   const assistant = assistantName()
   const persona = t(
     'Ты ' + assistant + ', голосовой помощник Pulse. Отвечай только по-русски кратко, простыми предложениями без разметки. Ты можешь только беседовать. У тебя нет доступа к приложениям, вебу или данным телефона. Не утверждай, что выполнила действия. Не запрашивай секреты.',
@@ -306,7 +330,6 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   const clearText = t('Очистить беседу', 'Clear chat')
   const view = document.createElement('section')
   view.className = 'iskra'
-  view.dataset.standby = String(typeof startStandby === 'function')
   view.innerHTML = `
     <div class="sk-top">
       <button id="iskraBack" aria-label="${t('Назад','Back')}">${icon('back')}</button>
@@ -336,24 +359,32 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       <button id="iskraOrb">${sphere()}</button>
       <div id="iskraState" role="status"></div>
       <p id="iskraHint"></p>
+      <p id="iskraPartial" aria-live="off" hidden></p>
     </div>
     <div class="sk-actions">
-      <button id="iskraTalk">${icon('mic')}${t('Сказать','Speak')}</button>
+      <button id="iskraTalk">${icon('mic')}<span></span></button>
       <button id="iskraLive">${icon('audio')}${t('Диалог','Voice chat')}</button>
+      <button id="iskraReplay">${icon('companion')}<span></span></button>
       <button id="iskraCut">${icon('mic')}${t('Перебить','Interrupt')}</button>
       <button id="iskraStop">${icon('stop')}${t('Стоп','Stop')}</button>
     </div>
-    <button id="iskraStandby" hidden>${icon('audio')}<span></span></button>
+    <div class="sk-options">
+      <button id="iskraStandby" hidden>${icon('audio')}<span></span></button>
+      <button id="iskraVoiceSetup" hidden>${icon('sliders')}${t('Настроить голос', 'Voice setup')}</button>
+    </div>
     <div id="iskraLog" role="log" aria-live="polite" tabindex="0" hidden></div>
     <div id="iskraExamples">${prompts.map(title => '<button>' + title + '</button>').join('')}</div>
+    <p id="iskraVoiceNote" role="status" hidden></p>
     <form id="iskraAsk">
-      <input id="iskraText" autocomplete="off" maxlength="12000" placeholder="${t('Ваше сообщение…', 'Type a message…')}" aria-label="${t('Сообщение', 'Message')}">
+      <input id="iskraText" autocomplete="off" enterkeyhint="send" maxlength="12000" aria-describedby="iskraVoiceNote" placeholder="${t('Ваше сообщение…', 'Type a message…')}" aria-label="${t('Сообщение', 'Message')}">
       <button id="iskraSend" aria-label="${t('Отправить','Send')}">${icon('up')}</button>
     </form>
     <p class="sk-privacy">${icon('shield')}<span id="iskraPrivacy"></span></p>`
   root.replaceChildren(view)
   const get = id => view.querySelector('#iskra' + id)
   const log = get('Log'), input = get('Text'), picker = get('Picker').querySelector('input')
+  const partial = get('Partial'), note = get('VoiceNote')
+  const keyboardHelp = t('Коснитесь поля и нажмите микрофон на клавиатуре. Затем нажмите ↑.', 'Tap the text field, then the microphone on your keyboard. Tap ↑ to send.')
   view.querySelector('h1').textContent = assistant
   if ([...assistant].length > 12) view.querySelector('h1').className = 'sk-long'
   log.setAttribute('aria-label', t('Беседа · ', 'Chat with ') + assistant)
@@ -364,6 +395,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   let chat = createDialogue(), model = chatModel || null, fileModel = false, history = '', lastAnswer = ''
   let availability = 'unavailable'
   let phase = 'idle', live = false, closed = false, revision = 0, controller
+  let narration = '', keyboardReply = false
   let atBottom = true, alarmTimer
   log.onscroll = () => { atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 4 }
   const resize = window.ResizeObserver && new window.ResizeObserver(() => {
@@ -396,6 +428,8 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     if (phase === 'idle') {
       get('Hint').textContent = viaChat() ? t('Текст вопросов отправляется в ChatGPT', 'Questions are sent to ChatGPT')
         : model ? t('Свободная беседа с локальной моделью', 'Chat with an on-device model')
+        : window.PulseLocalSpeech?.enabled?.() ? t('Распознавание речи на устройстве', 'On-device speech recognition')
+        : !canListen() ? t('Для ввода голосом нажмите «Диктовка»', 'Tap Dictate to use your keyboard microphone')
         : t('Простые ответы и команды без ИИ', 'Basic replies and commands without AI')
     }
     get('Privacy').textContent = viaChat() ? t('Диктовку может обрабатывать внешний сервис. История ChatGPT хранится отдельно.', 'A speech service may process your voice. ChatGPT manages its own history.') : t('При выходе беседа в Pulse исчезнет. Диктовку может обрабатывать внешний сервис.', 'Leaving clears this chat in Pulse. A speech service may process your voice.')
@@ -405,14 +439,26 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     phase = view.dataset.phase = next
     view.dataset.live = String(live)
     const idle = next === 'idle'
+    const mic = canListen(), handsFree = mic && canAutoListen()
+    view.dataset.standby = String(handsFree && typeof startStandby === 'function')
+    delete view.dataset.recording
+    partial.textContent = ''
+    partial.hidden = true
     get('State').textContent = idle && log.childElementCount ? t('Я на связи', 'Ready when you are') : states[next][0]
-    get('Orb').setAttribute('aria-label', states[next][1])
-    get('Talk').hidden = get('Live').hidden = !idle
+    const dictate = t('Диктовка', 'Dictate')
+    get('Orb').setAttribute('aria-label', idle && !mic ? dictate : states[next][1])
+    get('Talk').querySelector('span').textContent = mic ? t('Сказать', 'Speak') : dictate
+    get('Talk').hidden = get('Replay').hidden = !idle
+    get('Replay').querySelector('span').textContent = narration ? t('Озвучить', 'Read aloud') : t('Проверить звук', 'Test sound')
+    get('Live').hidden = !idle || !handsFree
     get('Cut').hidden = !['thinking','speaking'].includes(next)
     get('Stop').hidden = idle
-    get('Examples').hidden = !!log.childElementCount
-    get('Standby').hidden = typeof startStandby !== 'function'
+    get('Examples').hidden = !!log.childElementCount || !note.hidden
+    get('Standby').hidden = view.dataset.standby !== 'true'
     get('Standby').disabled = !idle
+    get('VoiceSetup').hidden = !window.PulseLocalSpeech || !openVoiceSetup
+    get('VoiceSetup').disabled = !idle
+    view.dataset.options = String(!get('VoiceSetup').hidden || !get('Standby').hidden)
     get('Clear').disabled = !log.childElementCount && !model && !input.value
     if (!idle) {
       get('Hint').textContent = next === 'loading' ? t('Можно отменить в любой момент', 'You can cancel at any time')
@@ -427,8 +473,25 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     get('Mode').setAttribute('aria-expanded', String(open))
   }
 
+  function voiceNote(text = '', keyboard = false) {
+    keyboardReply = keyboard
+    note.textContent = text
+    note.hidden = !text
+    get('Examples').hidden = !!log.childElementCount || !note.hidden
+    if (text && !keyboard) note.scrollIntoView?.({block:'nearest'})
+  }
+  function keyboardInput(reason = '') {
+    const help = /клавиатур|keyboard/i.test(reason) ? '' : keyboardHelp
+    voiceNote([reason, help, t('Озвучу ответ после отправки.', 'I’ll read the reply aloud when you send.')].filter(Boolean).join(' '), true)
+    // On iOS the keyboard can open only during a user gesture. Keep this
+    // synchronous on the next tap even if the previous listen failed async.
+    input.focus()
+    input.scrollIntoView?.({block:'center'})
+  }
+
   function stop() {
     revision++
+    if(live)localSpeech?.endDialog()
     live = false
     const interruptedFile = phase === 'thinking' && fileModel && controller
     controller?.abort()
@@ -451,7 +514,8 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     stop()
     unload()
     chat = createDialogue()
-    lastAnswer = ''
+    lastAnswer = narration = ''
+    voiceNote()
     log.replaceChildren()
     log.hidden = true
     view.classList.remove('sk-chat')
@@ -583,14 +647,18 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
       turn = chat(text, {useModel:!!model, previousAnswer:lastAnswer, quick:userInput ? quick : undefined})
       if (!current(id)) return
     } catch (error) {
+      clearTimeout(alarmTimer)
+      get('Review')?.remove()
+      narration = ''
       stop()
+      voiceNote(error.message)
       return notify(error.message)
     }
     if (turn.scrolled) {
       // Appending messages here would reset the scroll position and bury the
       // command card. Keep an explicitly started voice chat listening.
       atBottom = false
-      if (!live) return stop()
+      if (!live || !canAutoListen()) return stop()
       await pause(300)
       if (current(id)) hear(id)
       return
@@ -598,6 +666,15 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     clearTimeout(alarmTimer)
     get('Review')?.remove()
     message(text, true)
+    narration = ''
+    if (userInput && directOpen(text.trim(), turn.task)) {
+      // Keep the initiating tap for the host. A model reply, repeat,
+      // suggestion or partial transcript never enters this branch.
+      lastAnswer = narration = turn.task.title
+      message(lastAnswer)
+      stop()
+      return execute(turn.task.text)
+    }
     if (turn.prompt) {
       state('thinking')
       controller = new AbortController()
@@ -621,54 +698,88 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
         if (current(id)) controller = null
       }
     }
-    if (turn.end || turn.task) live = false
+    if (turn.end || turn.task) {
+      if(live)localSpeech?.endDialog()
+      live = false
+    }
     lastAnswer = turn.answer
     // A provider reply is plain text, never a command. Apply speech limits
     // here, including when a previously displayed reply is repeated aloud.
     try { guard(turn.answer) } catch { turn.silent = true }
     message(turn.answer, false, turn.task, turn.silent)
+    if (!turn.silent) narration = turn.task?.alarm?.heading || turn.answer
     if (!spoken || turn.silent) return stop()
+    return readAloud(turn.answer, id)
+  }
+
+  async function readAloud(text, id) {
     state('speaking')
     let ok = false
-    try { ok = await speak(turn.answer) } catch {}
+    try { ok = await speak(text) } catch {}
     if (!current(id)) return
     if (!ok) {
       stop()
-      return notify(t('Озвучивание недоступно. Ответ на экране.', 'Voice output is unavailable. You can read the reply on screen.'))
+      voiceNote(narration
+        ? t('Звук не запустился. Ответ на экране. Проверьте громкость и нажмите «Озвучить».', 'Sound didn’t start. You can read the reply here. Check the volume and tap Read aloud.')
+        : t('Звук не запустился. Проверьте громкость и нажмите «Проверить звук».', 'Sound didn’t start. Check the volume and tap Test sound.'))
+      return
     }
-    if (!live) return stop()
+    if (!live || !canAutoListen()) return stop()
     // Avoid feeding the end of the synthesised response into recognition.
     await pause(300)
     if (current(id)) hear(id)
   }
 
   async function hear(id) {
-    if (document.hidden) return stop()
+    if (document.hidden || (live && !canAutoListen())) return stop()
     state('listening')
+    let text
     try {
-      const text = await listen()
-      if (current(id)) await answer(text, true, id)
+      text = await listen(status => {
+        if (!current(id) || phase !== 'listening') return
+        view.dataset.recording = status.phase
+        if (status.message) get('State').textContent = status.message
+        // Partial results are temporary captions only. Never copy them into
+        // a draft, send them to a model or use them as a command.
+        let caption = status.text || ''
+        try { guard(caption) } catch { caption = '' }
+        partial.textContent = caption.slice(-160)
+        partial.hidden = !caption
+      })
     } catch (error) {
       if (!current(id)) return
       stop()
-      input.focus()
-      notify(error.message || t('Напишите сообщение или нажмите микрофон на клавиатуре.', 'Type a message or tap the microphone on your keyboard.'))
+      keyboardInput(error.message)
+      if (!error.code && error.message) notify(error.message)
+      return
     }
+    if (!current(id)) return
+    if (!text?.trim()) {
+      stop()
+      return voiceNote(t('Нет голосовой команды. ', 'No voice command. ') + keyboardHelp)
+    }
+    return answer(text, true, id)
   }
   function start(continuous) {
     if (closed || document.hidden) return
     stop()
     panel(false)
+    if (!canListen()) return keyboardInput()
+    voiceNote()
     input.blur()
-    live = continuous
+    live = continuous && canAutoListen()
+    if(live)localSpeech?.beginDialog()
     hear(revision)
   }
   function send(text, userInput = true) {
     if (closed || !text.trim()) return
     stop()
     panel(false)
+    const spoken = userInput && keyboardReply
+    voiceNote()
     input.value = ''
-    answer(text, false, revision, userInput)
+    if (spoken) input.blur()
+    answer(text, spoken, revision, userInput)
   }
 
   get('Back').onclick = () => { cleanup(); back() }
@@ -692,7 +803,7 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
     connectChat()
   }
   get('Standby').onclick = () => {
-    if (closed || !startStandby || phase !== 'idle') return
+    if (closed || !startStandby || !canAutoListen() || phase !== 'idle') return
     stop()
     input.blur()
     panel(false)
@@ -705,8 +816,21 @@ export function mountCompanion(root, {back, notify, execute, listen, speak, stop
   }
   get('Unload').onclick = () => { stop(); unload(); state('idle'); panel(false) }
   get('Talk').onclick = () => start(false)
+  get('VoiceSetup').onclick = () => {
+    if (closed || phase !== 'idle' || !openVoiceSetup) return
+    stop()
+    openVoiceSetup()
+  }
+  get('Replay').onclick = () => {
+    if (closed || document.hidden || phase !== 'idle') return
+    stop()
+    panel(false)
+    if (!keyboardReply) voiceNote()
+    readAloud(narration || t('Я на связи. Звук работает.', 'I’m here. Sound is working.'), revision)
+  }
   get('Live').onclick = () => {
-    if (window.confirm(t('Начать диалог? После каждого голосового ответа микрофон включится снова. Нажмите «Стоп», чтобы закончить. Для проверки команд диалог остановится.', 'Start voice chat? The microphone will turn back on after each spoken reply. Tap Stop to finish. Voice chat pauses for command review.'))) start(true)
+    if (!canAutoListen()) return
+    if (window.confirm(t('Начать диалог? После ответа микрофон включится снова. По прямой просьбе могу открыть музыку, камеру или сообщения. Для проверки команд диалог остановится. Чтобы закончить, нажмите «Стоп».', 'Start voice chat? The microphone turns back on after I reply. You can ask me to open music, the camera or Messages. Voice chat pauses for command review. Tap Stop to finish.'))) start(true)
   }
   get('Stop').onclick = stop
   get('Cut').onclick = () => start(live)

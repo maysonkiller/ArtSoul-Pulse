@@ -420,7 +420,13 @@ function isAppleWeb() {
     (/iPhone|iPad|iPod/.test(nav?.userAgent||'') || (nav?.platform==='MacIntel'&&nav.maxTouchPoints>1))
 }
 
-export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.randomUUID()}) {
+// Only the explicit setup choice persists. Keep the exact preview in this
+// tab's memory for one manual return after the app locks on leaving iOS.
+const shortcutReturns = new WeakMap()
+const shortcutKey = 'pulse-alarm-shortcut-ready'
+
+export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.randomUUID(),
+    openShortcut=url=>window.location.assign(url)}) {
   const bridge = window.PulseAndroid
   const android = typeof bridge?.setAlarm === 'function'
   const native = window.webkit?.messageHandlers
@@ -458,15 +464,28 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     <p id="alarm-state" class="fine" role="status" hidden></p>
     <button type="button" class="primary" id="alarm-set" hidden></button>
     <p class="fine" id="alarm-help"></p>
-    <details id="shortcut-setup" hidden>
-      <summary>${t('Как настроить Pulse Alarm на iPhone','Set up Pulse Alarm on iPhone')}</summary>
-      <ol>
-        <li>${t('В «Быстрых командах» нажмите + и назовите новую команду Pulse Alarm.','In Shortcuts, tap + and name the new shortcut Pulse Alarm.')}</li>
-        <li>${t('Добавьте «Показать оповещение». Вставьте в текст «Входные данные команды» и оставьте кнопку отмены.','Add Show Alert, insert Shortcut Input in the message and keep the Cancel button.')}</li>
-        <li>${t('Добавьте действие «Часов» для создания будильника. В поле времени выберите «Входные данные команды». Отключите повтор.','Add Create Alarm from Clock. Set the time to Shortcut Input and choose no repeat.')}</li>
-        <li>${t('Вернитесь в Pulse, проверьте дату и нажмите кнопку передачи. Сверьте результат в «Часах».','Return to Pulse, check the date and run the shortcut. Verify the alarm in Clock.')}</li>
-      </ol>
-    </details>
+    <div id="shortcut-options" hidden>
+      <button type="button" class="secondary" id="shortcut-ready" aria-describedby="alarm-help">${t('Команда уже создана · Запустить','I already have the shortcut · Run')}<span id="shortcut-target"></span></button>
+      <button type="button" class="quiet" id="shortcut-reset" hidden>${t('Команда не найдена? Настроить заново','Shortcut not found? Reset setup')}</button>
+      <details id="shortcut-siri">
+        <summary>${t('Как поставить через Siri','How to set an alarm with Siri')}</summary>
+        <p id="siri-intro">${t('Удерживайте боковую кнопку и скажите Siri','Hold the side button and tell Siri')}</p>
+        <p id="siri-command"></p>
+        <button type="button" id="siri-copy" class="secondary">${t('Скопировать фразу','Copy phrase')}</button>
+        <p class="fine" id="siri-copy-state" role="status" hidden></p>
+        <p class="fine">${t('Проверьте день, время и звук в «Часах». Если Siri выбрала другой день, отмените будильник.','Check the day, time and sound in Clock. Cancel the alarm if Siri chose the wrong day.')}</p>
+      </details>
+      <details id="shortcut-setup">
+        <summary>${t('Создать команду Pulse Alarm','Create the Pulse Alarm shortcut')}</summary>
+        <ol>
+          <li>${t('Откройте «Команды», нажмите + и назовите команду Pulse Alarm латиницей с одним пробелом.','Open Shortcuts, tap + and name the shortcut Pulse Alarm with one space.')}</li>
+          <li>${t('Добавьте «Показать оповещение». Вставьте в текст «Входные данные команды» и оставьте кнопку отмены.','Add Show Alert, insert Shortcut Input in the message and keep the Cancel button.')}</li>
+          <li>${t('Добавьте «Часы» → «Создать будильник». В поле времени выберите «Входные данные команды». Отключите повтор и сохраните.','Add Clock → Create Alarm. Set the time to Shortcut Input, choose no repeat and save.')}</li>
+          <li>${t('Вернитесь в эту вкладку, откройте «Будильник», проверьте дату и нажмите «Команда уже создана».','Return to this tab, open Alarm, check the date and tap “I already have the shortcut”.')}</li>
+        </ol>
+        <button type="button" class="secondary" id="shortcut-open">${t('Открыть «Команды»','Open Shortcuts')}</button>
+      </details>
+    </div>
     <p class="fine">${t('Скажите «Поставь будильник на пять утра на завтра» или «Сколько осталось спать?».', 'Say “Set an alarm for 5 AM tomorrow” or “How long can I sleep?”')}</p>`
   root.replaceChildren(panel)
   const get = id => panel.querySelector('#' + id)
@@ -479,13 +498,18 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   submit.hidden = !(kit||android||safari)
   list.hidden = !kit || !native?.pulseShowAlarms?.postMessage
   list.onclick = () => native.pulseShowAlarms.postMessage(null)
-  get('shortcut-setup').hidden = !safari
+  const choices=get('shortcut-options'), setup=get('shortcut-setup')
+  const ready=get('shortcut-ready'), reset=get('shortcut-reset'), copy=get('siri-copy')
+  const phrase=get('siri-command'), copied=get('siri-copy-state')
+  choices.hidden = setup.hidden = !safari
+  let configured=false
+  if(safari)try{configured=window.localStorage.getItem(shortcutKey)==='1'}catch{}
   get('alarm-help').textContent = kit
     ? t('После подтверждения iOS создаст будильник Pulse на указанную дату. Управлять им можно в «Будильниках Pulse».','Confirm to set a one-time iOS alarm for this date. Manage it under Pulse alarms.')
     : android
     ? t('Скажите «Передай в Часы» или нажмите кнопку. После подтверждения Android может сразу включить будильник. Проверьте дату, звук и включение в «Часах».', 'Say “Send to Clock” or tap the button. Android may turn the alarm on as soon as you confirm. Check the date, sound and alarm switch in Clock.')
     : safari
-    ? t('Для передачи в «Часы» один раз настройте быструю команду Pulse Alarm ниже. Проверьте время, звук и включение в «Часах».','First set up the Pulse Alarm shortcut below. Check the time, sound and alarm switch in Clock.')
+    ? ''
     : t('Здесь доступен только расчёт. Установите будильник в «Часах» телефона.', 'This preview only shows how much time you have. Set the alarm in the Clock app on your phone.')
   let plan, timer, zone, pending, timeout, closed=false, confirmed=0, lastDate='', handoff=0
   const previewOnly=t('Расчёт готов. Будильник ещё не установлен.','Preview only. No alarm has been set.')
@@ -495,12 +519,92 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     status.textContent=message
     status.classList.toggle('success',ok)
   }
+  const checkClock=t('Браузер не видит результат. Проверьте будильник в «Часах» перед повтором.','The browser cannot verify the result. Check Clock before trying again.')
+  function setupState(){
+    ready.hidden=configured
+    reset.hidden=!configured
+    submit.textContent=configured?t('Запустить Pulse Alarm','Run Pulse Alarm'):t('Настроить Pulse Alarm','Set up Pulse Alarm')
+    get('alarm-help').textContent=configured
+      ? t('В «Команды» передаётся только время. Проверьте дату перед запуском.','Only the time goes to Shortcuts. Check the date before running.')
+      : t('Сначала создайте Pulse Alarm на iPhone. Если она уже есть, кнопка ниже запомнит ваш выбор и передаст время.','First create Pulse Alarm on your iPhone. If you have it already, the button below remembers your choice and sends the time.')
+  }
+  function showSetup(){
+    setup.open=true
+    choices.scrollIntoView?.({block:'start'})
+  }
+  function siriText(text){
+    if(phrase.textContent!==text){
+      phrase.textContent=text
+      copied.hidden=true
+    }
+    copy.disabled=copy.hidden=get('siri-intro').hidden=!text
+  }
+  function updateSiri(now){
+    if(!plan||plan.repeated||+plan.target-now<60000)return siriText('')
+    const days=(localDay(plan.target)-localDay(now))/86400000
+    const when=days===0?t('сегодня','today'):days===1?t('завтра','tomorrow'):dateText()
+    siriText(t('Разбуди меня '+when+' в '+wakeTime()+'.','Wake me up '+(days>1?'on ':'')+when+' at '+wakeTime()+'.'))
+  }
+  if(safari){
+    setupState()
+    ready.disabled=true
+    siriText('')
+    ready.onclick=()=>runShortcut(true)
+    reset.onclick=()=>{
+      configured=false
+      handoff=0
+      shortcutReturns.delete(window)
+      try{window.localStorage.removeItem(shortcutKey)}catch{}
+      setupState()
+      tick()
+      if(plan)report(checkClock)
+      showSetup()
+    }
+    get('shortcut-open').onclick=()=>{
+      tick()
+      if(closed)return
+      if(plan)shortcutReturns.set(window,{at:+plan.target,zone,setup:true})
+      try{openShortcut('shortcuts://')}
+      catch{report(t('Откройте приложение «Команды» вручную.','Open the Shortcuts app manually.'))}
+    }
+    copy.onclick=async()=>{
+      tick()
+      const text=phrase.textContent
+      if(!text||closed)return
+      let message
+      try{
+        await window.navigator.clipboard.writeText(text)
+        message=t('Фраза скопирована. Передайте её Siri.','Phrase copied. Ask Siri to set the alarm.')
+      }catch{message=t('Нажмите и удерживайте фразу, затем выберите «Скопировать».','Touch and hold the phrase, then choose Copy.')}
+      if(closed||text!==phrase.textContent)return
+      copied.textContent=message
+      copied.hidden=false
+    }
+  }
+  function runShortcut(markReady){
+    tick()
+    if(closed||!plan||submit.disabled||(!configured&&!markReady))return
+    const link=shortcutFor(plan.target)
+    if(!link)return
+    if(markReady){
+      configured=true
+      try{window.localStorage.setItem(shortcutKey,'1')}catch{}
+      setupState()
+    }
+    handoff=+plan.target
+    shortcutReturns.set(window,{at:handoff,zone,setup:false})
+    submit.disabled=ready.disabled=true
+    report(checkClock)
+    try{openShortcut(link)}
+    catch{report(t('Не удалось открыть «Команды». Проверьте имя Pulse Alarm и настройте команду заново.','Could not open Shortcuts. Check the Pulse Alarm name and reset setup.'))}
+  }
   function busy(value){
     for(const input of [field,day,calendar,list,...offsets])input.disabled=value
     submit.disabled=value
   }
   function problem(message) {
     plan = null
+    if(safari){ready.disabled=true;get('shortcut-target').textContent='';siriText('')}
     clearTimeout(timer)
     warning.hidden = false
     warning.textContent = message
@@ -525,8 +629,10 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       submit.textContent=saved?t('Будильник установлен','Alarm scheduled'):t('Установить в iOS','Set iOS alarm')
       if(plan.repeated)reason=plan.manual
     } else if(safari) {
-      submit.textContent=t('Запустить Pulse Alarm','Run Pulse Alarm')
-      if(!shortcutFor(plan.target,now))reason=at-now<60000
+      get('shortcut-target').textContent=date.textContent
+      updateSiri(now)
+      if(plan.repeated)reason=plan.manual
+      else if(!shortcutFor(plan.target,now))reason=at-now<60000
         ?t('Осталось меньше минуты. Задайте более позднее время.','Less than a minute left. Choose a later time.')
         :t('«Часы» принимают только ближайшее время. На эту дату команда может прозвонить в другой день.','Clock accepts only the next occurrence of a time. The shortcut could ring on the wrong day.')
     } else if(android) {
@@ -538,6 +644,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     if(note.textContent!==message)note.textContent=message
     note.hidden=!message
     submit.disabled=!!(reason||saved||pending||handoff===at)
+    if(safari)ready.disabled=submit.disabled
   }
   function tick(announce=false) {
     clearTimeout(timer)
@@ -570,6 +677,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   }
   function preview(request,announce=false) {
     if(pending||closed)return
+    if(safari)shortcutReturns.delete(window)
     if(!request)return problem(t('Укажите время подъёма.', 'Choose a wake-up time.'))
     try{
       zone=Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -580,7 +688,8 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       day.value=plan.fixed?'date':request.startsWith('tomorrow')?'tomorrow ':request.startsWith('today')?'today ':''
       calendarRow.hidden=day.value!=='date'
       warning.hidden=true
-      report(confirmed===+plan.target?t('iOS подтвердила установку.','Scheduled by iOS.'):previewOnly,confirmed===+plan.target)
+      if(handoff===+plan.target)report(checkClock)
+      else report(confirmed===+plan.target?t('iOS подтвердила установку.','Scheduled by iOS.'):previewOnly,confirmed===+plan.target)
       tick(announce)
     }catch(error){problem(error.message)}
   }
@@ -633,7 +742,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
       return ''
     }
     if(!android||plan.manual)return safari
-      ? t('Проверьте время и нажмите «Запустить Pulse Alarm».','Review the time and tap Run Pulse Alarm.')
+      ? t('Проверьте время и нажмите «','Review the time and tap “')+submit.textContent+t('».','”.')
       : t('Установите будильник в «Часах» вручную.','Set the alarm manually in the Clock app.')
     try{bridge.setAlarm(plan.target.getHours(),plan.target.getMinutes(),+plan.target)}
     catch{return t('Откройте «Часы» на телефоне и проверьте будильник вручную.','Open Clock on your phone and check the alarm manually.')}
@@ -642,18 +751,7 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
   submit.onclick=()=>{
     tick()
     if(!plan||submit.disabled)return
-    if(safari){
-      if(!window.confirm(t('Передать время в вашу команду Pulse Alarm? Проверьте дату и результат в «Часах».','Send the time to your Pulse Alarm shortcut? Verify the date and result in Clock.')+'\n'+date.textContent))return
-      tick()
-      if(!plan||submit.disabled)return
-      const link=shortcutFor(plan.target)
-      if(!link)return
-      handoff=+plan.target
-      submit.disabled=true
-      report(t('Проверьте в «Часах», появился ли будильник. Safari не получает подтверждение.','Check Clock for your alarm. Safari does not receive confirmation.'))
-      window.location.assign(link)
-      return
-    }
+    if(safari)return configured?runShortcut(false):showSetup()
     if(android&&plan.manual){bridge.showAlarms();return}
     const message=review()
     if(message)notify(message)
@@ -663,6 +761,17 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
     window.addEventListener('pulse-alarm-removed',removed)
   }
   let initial=value===null?null:String(value||'').trim()
+  const returning=safari&&initial===''&&shortcutReturns.get(window)
+  if(safari)shortcutReturns.delete(window)
+  if(returning){
+    const target=new Date(returning.at)
+    initial=isoDay(target)+' '+localClock(target)
+    if(!returning.setup){
+      handoff=returning.at
+      configured=true
+      setupState()
+    }
+  }
   if(initial){
     try{validateAlarm(initial)}
     catch{
@@ -682,7 +791,12 @@ export function mountAlarm(root, value, {back,notify,say,requestID=()=>crypto.ra
         calendar.value=seed.slice(0,10)
       }
     }
-    preview(seed,Boolean(initial))
+    if(returning&&returning.zone!==Intl.DateTimeFormat().resolvedOptions().timeZone){
+      problem(t('Часовой пояс изменился. Укажите время заново.','Your time zone changed. Choose the time again.'))
+    }else{
+      preview(seed,Boolean(initial)&&!returning)
+      if(returning?.setup&&plan)setup.open=true
+    }
   }
   const cleanup=()=>{
     closed=true

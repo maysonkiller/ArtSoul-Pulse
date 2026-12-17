@@ -51,12 +51,16 @@ export function savePreferences(choice,name) {
   writeSetting('name',name.trim().normalize('NFC'))
   writeSetting('language',choice==='auto'?'':choice)
 }
+export function stripGreeting(text) {
+  return text.replace(/^(?:hey|hi|hello|ok(?:ay)?|окей|эй|слушай|привет|алло|алё|ало|здравствуй(?:те)?)[\s,:;.!?…—–-]+/iu,'')
+}
 export function wakeMatch(input,name=assistantName()) {
   if(typeof input!=='string'||!validName(name))return null
-  const text=input.trim().normalize('NFC').replace(/^(?:hey|hi|окей|эй|слушай|привет)[ ,!]+/iu,'')
-  const re=new RegExp('^'+name.replace(/ /g,'\\s+')+'(?=$|[\\s,:;.!?—–-])','iu')
+  // A greeting is optional. Standby still requires the whole configured name.
+  const text=stripGreeting(input.trim().normalize('NFC'))
+  const re=new RegExp('^'+name.trim().normalize('NFC').replace(/ /g,'\\s+')+'(?=$|[\\s,:;.!?…—–-])','iu')
   const hit=re.exec(text)
-  return hit ? text.slice(hit[0].length).replace(/^[\s,:;.!?—–-]+/u,'').trim() : null
+  return hit ? text.slice(hit[0].length).replace(/^[\s,:;.!?…—–-]+/u,'').trim() : null
 }
 export function stripName(text) {
   return wakeMatch(text) ?? text

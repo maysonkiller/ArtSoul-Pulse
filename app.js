@@ -2,9 +2,13 @@ import {pickLocale,deviceLanguages,assistantName,defaultName,lang,locale,isEN,pr
 import {phraseMarkup,bindPhrases} from './phrases.js'
 import {quick,createStandby} from './controls.js'
 import {createPlanModel,planStatus} from './plan.js'
-import {readerAllowed,labels,validate,interpret,href,uuid7,screenFor,guard} from './core.js'
+import {normalizeRequest,isOpenRequest,isStructuredRequest,telegramSearch,readerAllowed,labels,validate,interpret,href,uuid7,screenFor,guard} from './core.js'
 import {mountAlarm,anchorAlarm,alarmFromLink} from './alarm.js'
 import {mountCompanion} from './companion.js'
+import {attachLocalSpeech,modelPanel} from './local-listen.js'
+import {mountMicTest} from './mic-test.js'
+import {mountWorkspace,workspaceCommand} from './workspace.js'
+import {mountLauncher} from './launcher.js'
 import {mountDevice,mountInstall,setupLink,staticMode} from './device.js'
 import {createVoice} from './voice.js'
 import {icon as i,escape as e,wave} from './ui.js'
@@ -19,9 +23,10 @@ const queueEnabled=!native&&!staticMode
 document.documentElement.lang=lang
 nav.setAttribute('aria-label',tr('Разделы','Sections'))
 android?.setLanguage?.(lang)
+const localSpeech=attachLocalSpeech()
 const voice=createVoice()
-const listen=async()=>{
- const result=await voice.listen()
+const listen=async (onStatus,mode)=>{
+ const result=await voice.listen(false,onStatus,mode)
  if(result&&vault)resetTimer()
  return result
 }
@@ -70,7 +75,7 @@ function render(html,key='home'){
  $('#toast').hidden=true
  section=key
  header.innerHTML='<button class="brand" id="brand">'+i('home')+'<span>ArtSoul <strong>Pulse</strong></span></button>'+
- (vault?'<div class="topControls">'+(key==='companion'||html.includes('id="speak"')?'':tr('<button id="say" aria-label="Голосовая команда">','<button id="say" aria-label="Voice command">')+i('mic')+'</button>')+btn('status',vault.guest?tr('Демо ','Demo ')+i('shield'):i('lock')+tr(' Закрыть',' Close'),'status')+'</div>':'')
+ (vault?'<div class="topControls">'+(key==='companion'||html.includes('id="voice-pack"')||html.includes('id="speak"')?'':tr('<button id="say" aria-label="Голосовая команда">','<button id="say" aria-label="Voice command">')+i('mic')+'</button>')+btn('status',vault.guest?tr('Демо ','Demo ')+i('shield'):i('lock')+tr(' Закрыть',' Close'),'status')+'</div>':'')
  on('say',dictate)
  on('brand',()=>vault&&home());on('status',()=>vault.guest?settings():explicitLock())
  drawNav()
@@ -165,6 +170,8 @@ function home(){
  if(!vault)return
  render(tr('<section class="hero"><button id="speak" aria-label="Продиктовать команду">','<section class="hero"><button id="speak" aria-label="Dictate a command">')+wave()+'<span>'+i('mic')+tr('</span></button><h1 id="prompt">Что открыть?</h1></section>','</span></button><h1 id="prompt">What should I open?</h1></section>')+
  tr('<form id="commandbox"><input id="command" aria-label="Команда" autocomplete="off" placeholder="Например, открой YouTube Music" maxlength="12000"><button id="go">Готово</button></form>','<form id="commandbox"><input id="command" aria-label="Command" autocomplete="off" placeholder="Try “Open YouTube Music”" maxlength="12000"><button id="go">Go</button></form>')+
+ '<div id="voice-help" hidden role="status"></div>'+
+ '<div class="voice-links">'+btn('tune-voice',i('mic')+tr(' Голос',' Voice setup'),'quiet')+btn('work-ai',i('companion')+tr(' Задача для ИИ',' AI task'),'quiet')+'</div>'+
  '<div id="inbound"></div><div class="featured">'+
  btn('companion',i('companion')+'<span><strong>'+e(assistantName())+'</strong><small>'+tr('Поговорить','Let’s talk')+'</small></span>','feature')+
  btn('alarm',i('alarm')+tr('<span>Будильник<small>Время на сон</small></span>','<span>Alarm<small>Time to sleep</small></span>'),'feature')+
@@ -173,6 +180,7 @@ function home(){
  '<div class="grid">'+actions.map(k=>btn(k,badge(k)+(compact[k]||labels[k]),'action')).join('')+'</div>'+
  (vault.guest&&!staticMode?tr('<p class="fine">Демо без сохранения. Для связи с чатом откройте «Из ChatGPT».</p>','<p class="fine">Demo mode. Nothing is saved. Open ChatGPT to connect.</p>'):''))
  linkSetup()
+ on('tune-voice',()=>route('listen'));on('work-ai',()=>route('workspace'))
  if(pending){$('#command').value=pending;pending=''}
  for(const kind of actions)on(kind,()=>route(kind,$('#command').value))
  on('alarm',()=>route('alarm',$('#command').value))
@@ -222,6 +230,10 @@ on('stop-standby',standby.stop)
 async function startStandby(){
  if(standby.running){standby.stop();return}
  if(!vault||document.hidden)return
+ if(!voice.canAutoListen()||localSpeech?.enabled()&&!localSpeech.ready()){
+   route('listen')
+   notify(tr('Для ожидания имени подключите голос на устройстве.','Enable local voice to listen for your wake name.'));return
+ }
  if(!confirm(tr('Включить ожидание имени, пока Pulse на экране? Сервис диктовки может обрабатывать всё, что слышит. Команды музыки и поиска в YouTube могут сразу открыть плеер. До 10 минут. Остановится при тишине, блокировке или по слову «Стоп». Настраивайте на стоянке.',
   'Listen for your assistant’s name while Pulse is on screen? Your speech provider may process everything the microphone hears. Music and YouTube searches may open a player immediately. Up to 10 minutes. Stops on silence, lock or when you say Stop. Set up while parked.')))return
  if(section==='companion'||section==='shield')home()
@@ -237,8 +249,15 @@ function execute(text,fromVoice=false){
  if(!vault)return
  try{
   guard(text)
-  const raw=stripName(text.trim()).trim()
-  const cmd=raw.toLowerCase().replace(/[.!?]+$/,'').replace(/^(?:(?:искра|точка|галя|iskra)[, ]+)?(?:(?:через )?(?:пульс|pulse)[, ]+)?/,'')
+  const raw=normalizeRequest(text)
+  const cmd=raw.toLowerCase()
+  if(!isStructuredRequest(text)){
+   if(/^(?:настрой голос|проверь микрофон|тест микрофона|голос|микрофон|voice setup|check microphone|test microphone)$/.test(cmd))return route('listen')
+   const work=workspaceCommand(raw)
+   if(work)return route('workspace',work)
+   const query=telegramSearch(text)
+   if(query!==null)return route('launcher',{kind:'telegram',query})
+  }
   if(!raw&&text.trim())return respond(tr('Да, слушаю.','I’m listening.'),fromVoice)
   if(/^(?:заблокируй пульс|lock pulse)$/.test(cmd))return explicitLock()
   if(/^(?:останови ожидание|выключи микрофон|stop listening|stop standby)$/.test(cmd))return standby.stop()
@@ -279,7 +298,25 @@ function execute(text,fromVoice=false){
     throw err
    }
   }
-  if(standbyNavigation&&android?.openMusic&&['youtube','music','apple'].includes(task.kind)&&!raw.startsWith('{')){
+  const explicit=!isStructuredRequest(text)&&(isOpenRequest(text)||!!key)
+  if(explicit&&['telegram','sms','youtube','music','apple'].includes(task.kind)&&!task.value){
+   standby.stop()
+   route('launcher',task,fromVoice)
+   cleanup?.launch?.()
+   return
+  }
+  if(explicit&&media.includes(task.kind)&&!task.value){
+   standby.stop()
+   route(task.kind)
+   const prompt=tr('Для выбора нажмите кнопку на экране.','Tap the button to choose.')
+   if(navigator.userActivation?.isActive){
+    const input=main.querySelector('.pm-media input[type=file]')
+    if(input){try{input.click();return}catch{}}
+   }
+   if(fromVoice)respond(labels[task.kind]+'. '+prompt,true)
+   return
+  }
+  if(standbyNavigation&&android?.openMusic&&['youtube','music','apple'].includes(task.kind)&&!isStructuredRequest(text)){
    standby.stop()
    android.openMusic(task.kind,task.value)
    return
@@ -296,23 +333,39 @@ function execute(text,fromVoice=false){
  }catch(err){respond(err.message,fromVoice&&speakEnabled)}
 }
 
-async function dictate(){
+async function dictate(mode){
  if(standby.running){standby.stop();return}
  if(recording){voice.stopVoice();return}
+ if(localSpeech?.enabled()&&!localSpeech.ready())return route('listen')
+ if(!native&&localSpeech&&!localSpeech.enabled()&&(!voice.canListen()||/CriOS\//i.test(navigator.userAgent))){
+   if(!sessionStorage.getItem('pulse-system-choice'))return route('listen')
+ }
  const btn=$('#speak')||$('#say'), prompt=$('#prompt')
  if(!btn)return
  recording=btn;btn.classList.add('listening')
  btn.setAttribute('aria-label',tr('Остановить запись','Stop recording'))
  if(prompt)prompt.textContent=tr('Слушаю…','Listening…')
  try{
-  const result=await listen()
+  const result=await listen(event=>{
+   if(recording!==btn)return
+   const info=event?.text||event?.message||''
+   if(prompt&&info)prompt.textContent=info
+   else if(info)notify(info)
+  },mode==='apps'?'apps':undefined)
   if(recording!==btn||!vault)return
   if(!result)return notify(tr('Нет голосовой команды.','No speech detected.'))
   if($('#command'))$('#command').value=result
   execute(result,true)
  }catch(err){
   if(recording!==btn)return
-  $('#command')?.focus();notify(err.message)
+  const field=$('#command')
+  if(field){
+   const help=$('#voice-help')
+   help.hidden=false
+   help.textContent=err.message
+   if(localSpeech)help.append(Object.assign(document.createElement('button'),{className:'secondary',textContent:tr('Настроить голос','Voice setup'),onclick:()=>route('listen')}))
+   field.focus()
+  }else notify(err.message)
  }finally{
   if(recording===btn){
    recording=null;btn.classList.remove('listening')
@@ -322,6 +375,34 @@ async function dictate(){
  }
 }
 function route(kind,value='',fromVoice=false){
+ if(kind==='workspace'){
+  render('','workspace')
+  cleanup=mountWorkspace(main,{initial:value||undefined,back:home,notify,listen,copy,native:!!native})
+  return
+ }
+ if(kind==='launcher'){
+  render(back()+'<section id="launcher"></section>','launcher')
+  cleanup=mountLauncher($('#launcher'),value,{native:!!native,copy,notify,
+    edit:()=>edit(value.kind,''),showProfile:value=>edit('telegram',value),
+    speak:text=>{if(fromVoice)voiceReply=voice.speak(text)}})
+  return
+ }
+ if(kind==='listen'){
+  render(back()+'<h1>'+tr('Настройка голоса','Voice setup')+'</h1><div id="voice-pack"></div><div id="voice-check"></div>'+
+    '<h2>'+tr('Системная диктовка','System dictation')+'</h2><p>'+tr('В поле команды нажмите микрофон клавиатуры и продиктуйте текст. Затем нажмите «Готово».','Tap the microphone on your keyboard, dictate your command and tap Go.')+'</p>'+
+    btn('kbd-voice',tr('Открыть поле команды','Enter command'),native?'primary':'secondary')+
+    (native||voice.canListen()&&!localSpeech?.enabled()?btn('try-system',tr('Использовать микрофон системы','Try system voice input')):'')+
+    btn('voice-permissions',tr('Проверить разрешения','Check permissions')),'shield')
+  const mic=native?null:mountMicTest($('#voice-check'),{notify,beforeStart:()=>voice.stopVoice()})
+  const setup=modelPanel($('#voice-pack'),{notify,beforeStart:()=>{mic?.reset?.();voice.stopVoice()},go:to=>{
+    if(to==='dictate'||to==='apps'){home();dictate(to)}else {route(to);if(to==='companion')$('#iskraTalk')?.click()}
+  }})
+  on('kbd-voice',()=>{home();$('#command')?.focus()})
+  on('voice-permissions',()=>route('device'))
+  on('try-system',()=>{sessionStorage.setItem('pulse-system-choice','yes');localSpeech?.disable();home();dictate()})
+  cleanup=()=>{setup();mic?.()}
+  return
+ }
  if(kind==='device'||kind==='install'){
   render(back()+'<div id="device-root"></div>','shield')
   const go=to=>{
@@ -341,6 +422,7 @@ function route(kind,value='',fromVoice=false){
   const remote=planOptIn&&planStatus()?.signedIn?createPlanModel():undefined
   planOptIn=false
   cleanup=mountCompanion(main,{back:home,notify,execute:text=>execute(text,true),listen,
+    localSpeech,canListen:voice.canListen,canAutoListen:voice.canAutoListen,openVoiceSetup:()=>route('listen'),
     speak:voice.speak,stopVoice:voice.stopVoice,quick,startStandby,chatModel:remote,
     connectChat:window.PulseChatPlan?()=>{settings();$('#planPanel')?.scrollIntoView?.({block:'center'})}:undefined})
   return
@@ -350,6 +432,7 @@ function route(kind,value='',fromVoice=false){
   cleanup=mountAlarm(main,value,{back:home,notify,requestID:uuid7,say:fromVoice?text=>voiceReply=voice.speak(text):say})
   return
  }
+ if(kind==='telegram'&&!value)return route('launcher',{kind:'telegram'})
  if(kind==='contact'&&value.length>60)value=''
  if(media.includes(kind)){
   render('')
@@ -554,7 +637,7 @@ function settings(){
  'Your passphrase and PIN protect local history. There is no recovery. Clearing app data removes history. A file picker may preserve this screen for one minute. Use device lock.')+'</p>'+
  (!queueEnabled?'':'<p>'+tr('Аккаунт ChatGPT защищает очередь отдельно. Задачи доступны 30 минут. При принятии или отклонении текст удаляется. Снимок доступен до 10 минут. Просроченные данные очищаются при следующем действии.',
  'Your ChatGPT account protects the queue separately. Tasks expire after 30 minutes. Receiving or dismissing a task deletes its text. Image access expires after 10 minutes. Expired data is cleared on later activity.')+'</p>')+
- '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.6</p>','shield')
+ '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.7</p>','shield')
  linkSetup()
  $('#language').value=preference
  $('#assistantName').value=assistantName()===defaultName?'':assistantName()
@@ -695,7 +778,7 @@ function launch(){
  if(!native && key){
   try{history.replaceState(null,'',current.pathname)}catch{}
  }
- if(key==='device'||key==='install')return route(key)
+ if(['listen','device','install','workspace'].includes(key))return route(key)
  if(key==='inbox')return inbox()
  if(key==='voice')return examples()
  if(key==='settings')return settings()

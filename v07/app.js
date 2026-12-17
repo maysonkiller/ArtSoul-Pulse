@@ -1,0 +1,798 @@
+import {pickLocale,deviceLanguages,assistantName,defaultName,lang,locale,isEN,preference,savePreferences,stripName,t as tr} from './locale.js'
+import {phraseMarkup,bindPhrases} from './phrases.js'
+import {quick,createStandby} from './controls.js'
+import {createPlanModel,planStatus} from './plan.js'
+import {normalizeRequest,isOpenRequest,isStructuredRequest,telegramSearch,readerAllowed,labels,validate,interpret,href,uuid7,screenFor,guard} from './core.js'
+import {mountAlarm,anchorAlarm,alarmFromLink} from './alarm.js'
+import {mountCompanion} from './companion.js'
+import {attachLocalSpeech,modelPanel} from './local-listen.js'
+import {mountMicTest} from './mic-test.js'
+import {mountWorkspace,workspaceCommand} from './workspace.js'
+import {mountLauncher} from './launcher.js'
+import {mountDevice,mountInstall,setupLink,staticMode} from './device.js'
+import {createVoice} from './voice.js'
+import {icon as i,escape as e,wave} from './ui.js'
+import {access,openDB} from './vault.js'
+import {mountMedia} from './media.js'
+
+const $=sel=>document.querySelector(sel)
+const main=$('main'),nav=$('nav'),header=$('header')
+const android=window.PulseAndroid
+const native=android||window.webkit?.messageHandlers?.pickPhone
+const queueEnabled=!native&&!staticMode
+document.documentElement.lang=lang
+nav.setAttribute('aria-label',tr('Разделы','Sections'))
+android?.setLanguage?.(lang)
+const localSpeech=attachLocalSpeech()
+const voice=createVoice()
+const listen=async (onStatus,mode)=>{
+ const result=await voice.listen(false,onStatus,mode)
+ if(result&&vault)resetTimer()
+ return result
+}
+const media=['photo','video','camera','audio']
+const actions=['photo','video','camera','audio','youtube','music','apple','maps','contact','call','sms','email','x','web','note','form','podcast','weather','translate','telegram','wiki']
+const compact={translate:tr('Перевод','Translate'),music:'YT Music',apple:'Apple Music',contact:tr('Контакты','Contacts')}
+const states={draft:tr('На проверке','Review'),unknown:tr('Проверьте итог','Check the result'),closed:tr('Закрыто','Closed'),saved:tr('Сохранено','Saved'),cancelled:tr('Отменено','Cancelled')}
+const tips={
+ podcast:tr('Откройте Apple Podcasts или найдите передачу по названию.','Open Apple Podcasts or search by title.'),
+ wiki:tr('Поищите статью в русской Википедии.','Search for an article on Wikipedia.'),telegram:tr('Укажите публичное имя пользователя или канала. Сообщение не отправляется.','Enter a public Telegram username or channel. No message is sent.'),
+ translate:tr('Текст передаётся в Google Переводчик в адресе страницы. Не указывайте личные данные.','Google Translate receives this text in the URL. Avoid private information.'),weather:tr('Откроется поиск прогноза погоды Google по указанному месту.','Look up a local weather forecast on Google.'),
+ x:tr('Откроется редактор X. Текст попадёт в ссылку. Проверьте аккаунт и нажмите «Опубликовать» в X.','X will open the editor with the text in the link. Verify the account before posting.'),
+ call:tr('Сверьте номер. Вызов нужно подтвердить на телефоне.','Verify the number. Confirm the call on your phone.'),sms:tr('Откроется диалог с этим номером. Текст и отправка остаются за вами.','Opens Messages with this recipient. You write and send the message.'),
+ email:tr('Откроется черновик письма на этот адрес.','Create an email draft to this address.'),web:tr('Сверьте адрес перед переходом. Не вводите секреты по ссылкам из чата.','Check the address before proceeding. Never enter secrets through a link in chat.'),
+ form:tr('Скопируйте поля для отдельного расширения Pulse или заполните их вручную. Сайт может сразу прочитать введённые данные.','Copy these fields for the Pulse extension or fill them out yourself. The site can read any values you enter.'),
+ note:tr('Заметка сохраняется только на этом устройстве.','Your note stays on this device.'),maps:tr('Откроется поиск в Apple Картах.','Search in Apple Maps.'),
+ youtube:tr('Оставьте поле пустым для главной YouTube. Рекомендации видны только в YouTube.','Leave blank to open YouTube Home. Your recommendations stay in YouTube.'),music:tr('Введите трек или исполнителя. Пустое поле откроет YouTube Music.','Enter a track or artist. Leave blank to open YouTube Music.'),apple:tr('Введите трек или исполнителя. Пустое поле откроет Apple Music.','Enter a track or artist. Leave blank to open Apple Music.')
+}
+const hints={wiki:tr('Запрос','Search'),weather:tr('Город','City'),translate:tr('Текст на русском','Text to translate'),telegram:'@username',x:tr('Текст поста','Post text'),web:'https://example.org/',note:tr('Что запомнить?','What should I remember?'),call:'+48 000 000 000',sms:'+48 000 000 000',email:'name@example.org',maps:tr('Место или адрес','Place or address'),form:tr('{"site":"https://example.org/path","fields":{"Имя":"Анна","Город":"Варшава"}}','{"site":"https://example.org/path","fields":{"Name":"Alex","City":"Warsaw"}}')}
+let vault,exists=false,busy=false,epoch=0,cleanup,timer,toast,section,pending='',recording,items=[],connected=false,mediaUntil=0,code='',pollId=0
+const guest=()=>({items:[],guest:true,save:async()=>{}})
+const notify=msg=>{
+ const node=$('#toast')
+ node.hidden=false;node.textContent=msg
+ clearTimeout(toast);toast=setTimeout(()=>node.hidden=true,4400)
+}
+const btn=(id,title,cls='secondary')=>'<button type="button" class="'+cls+'" id="'+id+'">'+title+'</button>'
+const badge=k=>'<span class="badge '+k+'">'+i(k)+'</span>'
+const date=t=>new Date(t).toLocaleString(locale,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+const back=()=>btn('back',i('close')+tr(' Закрыть',' Close'),'quiet')
+const title=k=>'<div class="line">'+badge(k)+'<h1>'+labels[k]+'</h1></div>'
+function on(id,fn){
+ const node=$('#'+id)
+ if(node)node.onclick=async ev=>{try{await fn(ev)}catch(err){notify(err.message)}}
+}
+function drawNav(){
+ nav.hidden=!vault
+ if(!vault)return
+ nav.innerHTML=[['home',tr('Пульс','Pulse')],['inbox',tr('Из ChatGPT','ChatGPT')],['clock',tr('Журнал','History')],['shield',tr('Доступ','Settings')]].map(([key,title])=>
+ btn('tab-'+key,i(key)+title+(key==='inbox'&&items.length?'<b>'+items.length+'</b>':''),key===section?'active':'')).join('')
+ on('tab-home',()=>home());on('tab-inbox',inbox);on('tab-clock',journal);on('tab-shield',settings)
+}
+function render(html,key='home'){
+ if(!standbyNavigation)standby.stop()
+ cleanup?.();cleanup=null;voice.stopVoice();recording=null
+ $('#toast').hidden=true
+ section=key
+ header.innerHTML='<button class="brand" id="brand">'+i('home')+'<span>ArtSoul <strong>Pulse</strong></span></button>'+
+ (vault?'<div class="topControls">'+(key==='companion'||html.includes('id="voice-pack"')||html.includes('id="speak"')?'':tr('<button id="say" aria-label="Голосовая команда">','<button id="say" aria-label="Voice command">')+i('mic')+'</button>')+btn('status',vault.guest?tr('Демо ','Demo ')+i('shield'):i('lock')+tr(' Закрыть',' Close'),'status')+'</div>':'')
+ on('say',dictate)
+ on('brand',()=>vault&&home());on('status',()=>vault.guest?settings():explicitLock())
+ drawNav()
+ main.innerHTML=html;on('back',()=>home())
+ window.scrollTo(0,0)
+}
+function resetTimer(){
+ clearTimeout(timer)
+ if(vault)timer=setTimeout(lock,120000)
+}
+let openTalk=false
+function explicitLock(){android?.stopBackground?.();lock()}
+function lock(){
+ standby.stop();openTalk=false;planOptIn=false
+ voice.reset();epoch++;busy=false;vault=null;items=[];connected=false;pending='';code='';mediaUntil=0
+ clearTimeout(timer);pollId++
+ if(exists)return login()
+ vault=guest();home()
+}
+for(const ev of ['pointerdown','keydown','input'])window.addEventListener(ev,resetTimer,{passive:true})
+window.addEventListener('gala-lock',lock)
+window.addEventListener('pulse-talk',()=>{
+ if(vault)route('companion')
+ else openTalk=true
+})
+function handleTalk(){
+ if(!vault||!openTalk)return false
+ openTalk=false;route('companion');return true
+}
+function sharedText(){
+ if(!vault||!android?.takeSharedText)return false
+ const text=android.takeSharedText()
+ if(!text)return false
+ try{guard(text)}catch(err){notify(err.message);return false}
+ pending=text;home()
+ notify(tr('Текст получен. Проверьте его и нажмите «Готово».','Text received. Check it, then tap Go.'))
+ return true
+}
+window.addEventListener('gala-shared',sharedText)
+window.addEventListener('pagehide',lock)
+window.addEventListener('gala-input',ev=>{
+ if(typeof ev.detail==='string'&&ev.detail.length<=4096){
+  pending=ev.detail
+  if(vault)home()
+ }
+})
+// A system file picker can temporarily hide Safari. Conceal the UI and allow a short round trip.
+let picking=0,hidden=0
+document.addEventListener('click',ev=>{
+ if(ev.target.type==='file'){standby.stop();voice.stopVoice();picking=Date.now()}
+},true)
+document.addEventListener('change',ev=>{if(ev.target.type==='file')picking=0},true)
+document.addEventListener('cancel',ev=>{if(ev.target.type==='file')picking=0},true)
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){standby.stop();voice.stopVoice()}
+ if(native)return
+ if(document.hidden){
+  hidden=Date.now();document.body.classList.add('covered')
+  if(hidden-picking>2000)lock()
+ }else{
+  if(hidden&&Date.now()-hidden>60000)lock()
+  picking=hidden=0;document.body.classList.remove('covered');poll()
+ }
+})
+function login(then=home){
+ vault=null
+ render('<div class="intro">'+wave()+'<h1>'+(exists?tr('Войти в Pulse','Unlock Pulse'):tr('Защитите Pulse','Protect Pulse'))+'</h1><p>'+(exists?tr('Введите фразу и PIN на этом устройстве.','Enter your passphrase and PIN on this device.'):tr('Для задач из чата и локального журнала создайте отдельную фразу и PIN. Восстановления нет.','Create a separate passphrase and PIN for chat tasks and local history. They cannot be recovered.'))+'</p></div>'+
+ tr('<form id="gate" autocomplete="off"><label>Секретная фраза<input type="password" maxlength="160" minlength="12" placeholder="Минимум 12 символов" id="phrase" autocomplete="new-password" required></label>','<form id="gate" autocomplete="off"><label>Passphrase<input type="password" maxlength="160" minlength="12" placeholder="At least 12 characters" id="phrase" autocomplete="new-password" required></label>')+
+ tr('<label>PIN-код<input type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 цифр" autocomplete="new-password" id="pin" required></label>','<label>PIN<input type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 digits" autocomplete="new-password" id="pin" required></label>')+
+ (!exists?tr('<label>Повторите PIN-код<input type="password" inputmode="numeric" maxlength="6" placeholder="Ещё раз" id="again" autocomplete="new-password" required></label>','<label>Repeat PIN<input type="password" inputmode="numeric" maxlength="6" placeholder="Again" id="again" autocomplete="new-password" required></label>'):'')+
+ '<button class="primary" id="enter">'+i('lock')+(exists?tr('Разблокировать','Unlock'):tr('Включить защиту','Enable protection'))+'</button></form>'+
+ (!exists?btn('cancel',tr('Вернуться в демо','Back to demo'),'quiet'):'')+tr('<p class="fine">Не сообщайте фразу и PIN голосовому помощнику. Они нужны только на этом экране.</p>','<p class="fine">Keep your passphrase and PIN private. Only enter them on this screen.</p>'))
+ on('cancel',()=>{vault=guest();home()})
+ $('#gate').onsubmit=async ev=>{
+  ev.preventDefault()
+  if(busy)return
+  if(!exists&&$('#pin').value!==$('#again').value)return notify(tr('Коды не совпадают.','PINs do not match.'))
+  const stamp=epoch
+  busy=true;$('#enter').disabled=true;if($('#cancel'))$('#cancel').disabled=true
+  try{
+   const promise=access($('#phrase').value,$('#pin').value,!exists)
+   ev.target.reset()
+   const v=await promise
+   exists=true
+   if(epoch!==stamp){lock();return}
+   vault=v;resetTimer();if(!handleTalk()&&!sharedText())then();poll()
+  }catch(err){if(stamp===epoch){login(then);notify(err.message)}}
+  finally{busy=false}
+ }
+}
+function home(){
+ if(!vault)return
+ render(tr('<section class="hero"><button id="speak" aria-label="Продиктовать команду">','<section class="hero"><button id="speak" aria-label="Dictate a command">')+wave()+'<span>'+i('mic')+tr('</span></button><h1 id="prompt">Что открыть?</h1></section>','</span></button><h1 id="prompt">What should I open?</h1></section>')+
+ tr('<form id="commandbox"><input id="command" aria-label="Команда" autocomplete="off" placeholder="Например, открой YouTube Music" maxlength="12000"><button id="go">Готово</button></form>','<form id="commandbox"><input id="command" aria-label="Command" autocomplete="off" placeholder="Try “Open YouTube Music”" maxlength="12000"><button id="go">Go</button></form>')+
+ '<div id="voice-help" hidden role="status"></div>'+
+ '<div class="voice-links">'+btn('tune-voice',i('mic')+tr(' Голос',' Voice setup'),'quiet')+btn('work-ai',i('companion')+tr(' Задача для ИИ',' AI task'),'quiet')+'</div>'+
+ '<div id="inbound"></div><div class="featured">'+
+ btn('companion',i('companion')+'<span><strong>'+e(assistantName())+'</strong><small>'+tr('Поговорить','Let’s talk')+'</small></span>','feature')+
+ btn('alarm',i('alarm')+tr('<span>Будильник<small>Время на сон</small></span>','<span>Alarm<small>Time to sleep</small></span>'),'feature')+
+ '</div><div class="standby-row">'+btn('standby',i('mic')+tr('Слушать по имени','Listen for my wake name'),'quiet')+
+ btn('prefs',i('sliders')+tr('Настроить','Settings'),'quiet')+'</div>'+setupLink()+'<div class="section"><h2>'+tr('Действия','Actions')+'</h2>'+btn('help',i('help')+tr(' Примеры',' Examples'),'quiet')+'</div>'+
+ '<div class="grid">'+actions.map(k=>btn(k,badge(k)+(compact[k]||labels[k]),'action')).join('')+'</div>'+
+ (vault.guest&&!staticMode?tr('<p class="fine">Демо без сохранения. Для связи с чатом откройте «Из ChatGPT».</p>','<p class="fine">Demo mode. Nothing is saved. Open ChatGPT to connect.</p>'):''))
+ linkSetup()
+ on('tune-voice',()=>route('listen'));on('work-ai',()=>route('workspace'))
+ if(pending){$('#command').value=pending;pending=''}
+ for(const kind of actions)on(kind,()=>route(kind,$('#command').value))
+ on('alarm',()=>route('alarm',$('#command').value))
+ on('companion',()=>route('companion'))
+ $('#commandbox').onsubmit=ev=>{
+  ev.preventDefault()
+  execute($('#command').value)
+ }
+ on('standby',startStandby);on('prefs',settings);on('help',examples);on('speak',dictate);summary()
+}
+function linkSetup(){
+ on('device',()=>route('device'));on('install',()=>route('install'))
+}
+function examples(){
+ const list=isEN?['Check my phone','How to install Pulse','Let’s talk','Set an alarm for 7 AM','Wake me up in eight hours','Open YouTube Music','Find jazz on YouTube','Open photos','Show videos','Open camera','Open audio','Next track','Volume up','Scroll down','Go back','Call mom','Open phone','Open SMS','Open email','Post on X: First test','Note: Listen to a new album','Open website example.org','Read article Paris','Open form','Open Telegram','Find jazz on Apple Music','Open podcasts','Search Wikipedia for Warsaw','Directions to Prague','Weather in London','Translate good morning to English','Open history','Open inbox','Open settings']:
+ ['Проверь телефон','Как установить Пульс','Давай поговорим','Разбуди меня в семь утра','Будильник через восемь часов','Открой YouTube Music','Найди джаз на YouTube','Открой фотографии','Покажи видео','Включи камеру','Открой аудио','Следующий трек','Громче','Прокрути вниз','Назад','Позвони маме','Открой телефон','Напиши СМС','Открой почту','Пост в X: Первый тест Pulse','Заметка: послушать новый альбом','Открой сайт example.org','Читай статью Париж','Открой заявление','Открой Telegram','Найди джаз в Apple Music','Найди подкасты','Найди в Википедии Самарканд','Проложи маршрут до Варшавы','Погода в Варшаве','Переведи на английский доброе утро','Открой журнал','Открой входящие','Открой настройки']
+ render(back()+'<h1>'+tr('Голосовые команды','Voice commands')+'</h1><p>'+tr('Выберите пример или продиктуйте команду. В режиме ожидания начните с имени «','Pick an example or dictate a command. In standby, start with “')+e(assistantName())+tr('». Подтверждения и системные разрешения остаются за вами.','”. Approve actions and system permissions yourself.')+'</p>'+
+ list.map((x,j)=>btn('sample'+j,e(x))).join('')+
+ tr('<p class="fine">Речь может обрабатываться сервисом диктовки. Не произносите секреты.</p>','<p class="fine">A speech provider may process your voice. Never dictate secrets.</p>'))
+ list.forEach((s,j)=>on('sample'+j,()=>{pending=s;home()}))
+}
+let voiceReply=Promise.resolve(),standbyNavigation=false
+const indicatorNode=document.createElement('aside')
+indicatorNode.id='standby-bar';indicatorNode.hidden=true
+indicatorNode.innerHTML='<span role="status"></span>'+btn('stop-standby',tr('Стоп','Stop'),'quiet')
+document.body.append(indicatorNode)
+const standby=createStandby({
+ listen:()=>voice.listen(true), speak:voice.speak, stopVoice:voice.stopVoice,
+ active:()=>!!vault&&!document.hidden,
+ indicator:text=>{
+  indicatorNode.hidden=!text
+  indicatorNode.querySelector('span').textContent=text
+  document.body.classList.toggle('hands-free',!!text)
+  if($('#standby'))$('#standby').setAttribute('aria-pressed',String(!!text))
+ },
+ async onCommand(command){
+  resetTimer()
+  voiceReply=Promise.resolve()
+  standbyNavigation=true
+  try{execute(command,true)}finally{standbyNavigation=false}
+  await voiceReply
+  return !!vault&&!document.hidden&&!['companion','shield','inbox','clock'].includes(section)&&
+    !$('#allow')&&!$('#open')&&!$('#numbers')&&!$('#gate')&&!$('#value')
+ }
+})
+on('stop-standby',standby.stop)
+async function startStandby(){
+ if(standby.running){standby.stop();return}
+ if(!vault||document.hidden)return
+ if(!voice.canAutoListen()||localSpeech?.enabled()&&!localSpeech.ready()){
+   route('listen')
+   notify(tr('Для ожидания имени подключите голос на устройстве.','Enable local voice to listen for your wake name.'));return
+ }
+ if(!confirm(tr('Включить ожидание имени, пока Pulse на экране? Сервис диктовки может обрабатывать всё, что слышит. Команды музыки и поиска в YouTube могут сразу открыть плеер. До 10 минут. Остановится при тишине, блокировке или по слову «Стоп». Настраивайте на стоянке.',
+  'Listen for your assistant’s name while Pulse is on screen? Your speech provider may process everything the microphone hears. Music and YouTube searches may open a player immediately. Up to 10 minutes. Stops on silence, lock or when you say Stop. Set up while parked.')))return
+ if(section==='companion'||section==='shield')home()
+ voice.stopVoice()
+ try{await standby.start()}catch(err){notify(err.message)}
+}
+function respond(message,spoken){
+ if(!message)return
+ notify(message)
+ if(spoken)voiceReply=voice.speak(message)
+}
+function execute(text,fromVoice=false){
+ if(!vault)return
+ try{
+  guard(text)
+  const raw=normalizeRequest(text)
+  const cmd=raw.toLowerCase()
+  if(!isStructuredRequest(text)){
+   if(/^(?:настрой голос|проверь микрофон|тест микрофона|голос|микрофон|voice setup|check microphone|test microphone)$/.test(cmd))return route('listen')
+   const work=workspaceCommand(raw)
+   if(work)return route('workspace',work)
+   const query=telegramSearch(text)
+   if(query!==null)return route('launcher',{kind:'telegram',query})
+  }
+  if(!raw&&text.trim())return respond(tr('Да, слушаю.','I’m listening.'),fromVoice)
+  if(/^(?:заблокируй пульс|lock pulse)$/.test(cmd))return explicitLock()
+  if(/^(?:останови ожидание|выключи микрофон|stop listening|stop standby)$/.test(cmd))return standby.stop()
+  if(/^(?:слушай по имени|включи ожидание|hands[ -]?free mode|start standby)$/.test(cmd))return startStandby()
+  if(/^(?:назад|вернись назад|вернись|go back|back)$/.test(cmd))return home()
+  if(/^(?:(?:открой |покажи )?(?:возможности телефона|разрешения|доступы|проверка телефона)|проверь (?:телефон|звук|микрофон|звонки|разрешения)|что (?:ты )?умеешь|(?:open )?(?:permissions|device check)|check (?:my )?(?:phone|microphone|sound|calls|permissions))$/.test(cmd))return route('device')
+  if(/^(?:как установить(?: пульс| pulse)?|установка(?: пульса)?|how to install(?: pulse)?|install pulse)$/.test(cmd))return route('install')
+  const immediate=quick(raw)
+  if(immediate)return respond(immediate,false)
+  if(section==='alarm'&&/^(?:передай (?:будильник )?в часы|установи в (?:айфоне|ios)|поставь в (?:айфоне|ios)|установи будильник|set ios alarm|покажи подтверждение|сколько (?:мне )?(?:осталось )?(?:спать|времени|до будильника|времени до будильника)|how (?:long can i sleep|much (?:time|sleep) (?:is left|do i have))|time left|send (?:it |alarm )?to (?:the )?clock(?: app)?|show confirmation)$/.test(cmd)){
+   const read=/^(?:сколько|how|time)/.test(cmd)
+   if(!read)standby.stop()
+   return respond(read?cleanup.read():cleanup.requestReview(),fromVoice)
+  }
+  if(/^(?:(?:включи|выключи) озвучивание|(?:enable|disable) (?:voice feedback|spoken replies)|turn voice replies (?:on|off))$/.test(cmd)){
+   speakEnabled=/^(?:включи|enable|turn voice replies on)/.test(cmd)
+   localStorage.setItem('pulse-say',speakEnabled?'1':'0')
+   return respond(speakEnabled?tr('Озвучивание включено','Voice feedback on'):tr('Озвучивание выключено','Voice feedback off'),speakEnabled)
+  }
+  if(/^(?:настрой имя|имя помощника|смени имя|assistant name|change your name|rename assistant|language|язык)$/.test(cmd))return settings()
+  const key=screenFor(text)
+  const navTo={clock:journal,home,inbox,shield:settings,help:examples}
+  if(Object.hasOwn(navTo,key))return navTo[key]()
+  let task
+  if(key)task={kind:key,value:''}
+  else if($('#alarm-time')&&/^(?:в |на |завтра |сегодня |\d{1,2}(?:[: ]|$)|семь |восемь |at |tomorrow |tonight |in \d)/.test(cmd))
+   task=interpret((/[a-z]/i.test(cmd)?'Alarm ':'Будильник ')+cmd)
+  else {
+   const launch=/^(?:открой|запусти|зайди в|launch|open|start) (?:(?:приложение|(?:the )?app) )?([\p{L}\d][\p{L}\p{M} \d+’'-]{0,47})[.!?]?$/iu.exec(raw)
+   const listenForSong=/^(?:(?:включи|поставь) (?:песню|трек)|play (?:the )?(?:track|song)) (.+)$/iu.exec(raw)
+   if(listenForSong&&!/(?:youtube|music|ютуб|эпл)/iu.test(raw))task=validate('music',listenForSong[1])
+   else try{task=interpret(text)}catch(err){
+    if(launch&&android?.openApp&&!/(?:https?|www|сайт|website|pin|sms|код|разреш|подтверд|payment|confirm)/iu.test(launch[1])){
+     standby.stop()
+     android.openApp(launch[1])
+     return
+    }
+    throw err
+   }
+  }
+  const explicit=!isStructuredRequest(text)&&(isOpenRequest(text)||!!key)
+  if(explicit&&['telegram','sms','youtube','music','apple'].includes(task.kind)&&!task.value){
+   standby.stop()
+   route('launcher',task,fromVoice)
+   cleanup?.launch?.()
+   return
+  }
+  if(explicit&&media.includes(task.kind)&&!task.value){
+   standby.stop()
+   route(task.kind)
+   const prompt=tr('Для выбора нажмите кнопку на экране.','Tap the button to choose.')
+   if(navigator.userActivation?.isActive){
+    const input=main.querySelector('.pm-media input[type=file]')
+    if(input){try{input.click();return}catch{}}
+   }
+   if(fromVoice)respond(labels[task.kind]+'. '+prompt,true)
+   return
+  }
+  if(standbyNavigation&&android?.openMusic&&['youtube','music','apple'].includes(task.kind)&&!isStructuredRequest(text)){
+   standby.stop()
+   android.openMusic(task.kind,task.value)
+   return
+  }
+  route(task.kind,task.value,fromVoice)
+  // Only an explicit local set request may bring up the native confirmation.
+  // URLs, inbox previews, assistant replies and structured tasks stay previews.
+  if(task.kind==='alarm'&&task.value&&window.PulseIOSAlarmKit===true&&
+      /^(?:(?:поставь|установи|заведи|создай) (?:мне )?будильник|разбуди меня|set (?:me )?(?:an? )?alarm|wake me up) /.test(cmd)){
+    standby.stop()
+    cleanup.requestReview()
+  }
+  if(labels[task.kind]&&task.kind!=='alarm')say(labels[task.kind]+tr('. Проверьте действие на экране.','. Review the action on screen.'))
+ }catch(err){respond(err.message,fromVoice&&speakEnabled)}
+}
+
+async function dictate(mode){
+ if(standby.running){standby.stop();return}
+ if(recording){voice.stopVoice();return}
+ if(localSpeech?.enabled()&&!localSpeech.ready())return route('listen')
+ if(!native&&localSpeech&&!localSpeech.enabled()&&(!voice.canListen()||/CriOS\//i.test(navigator.userAgent))){
+   if(!sessionStorage.getItem('pulse-system-choice'))return route('listen')
+ }
+ const btn=$('#speak')||$('#say'), prompt=$('#prompt')
+ if(!btn)return
+ recording=btn;btn.classList.add('listening')
+ btn.setAttribute('aria-label',tr('Остановить запись','Stop recording'))
+ if(prompt)prompt.textContent=tr('Слушаю…','Listening…')
+ try{
+  const result=await listen(event=>{
+   if(recording!==btn)return
+   const info=event?.text||event?.message||''
+   if(prompt&&info)prompt.textContent=info
+   else if(info)notify(info)
+  },mode==='apps'?'apps':undefined)
+  if(recording!==btn||!vault)return
+  if(!result)return notify(tr('Нет голосовой команды.','No speech detected.'))
+  if($('#command'))$('#command').value=result
+  execute(result,true)
+ }catch(err){
+  if(recording!==btn)return
+  const field=$('#command')
+  if(field){
+   const help=$('#voice-help')
+   help.hidden=false
+   help.textContent=err.message
+   if(localSpeech)help.append(Object.assign(document.createElement('button'),{className:'secondary',textContent:tr('Настроить голос','Voice setup'),onclick:()=>route('listen')}))
+   field.focus()
+  }else notify(err.message)
+ }finally{
+  if(recording===btn){
+   recording=null;btn.classList.remove('listening')
+   btn.setAttribute('aria-label',tr('Голосовая команда','Voice command'))
+   if(prompt)prompt.textContent=tr('Что открыть?','What should I open?')
+  }
+ }
+}
+function route(kind,value='',fromVoice=false){
+ if(kind==='workspace'){
+  render('','workspace')
+  cleanup=mountWorkspace(main,{initial:value||undefined,back:home,notify,listen,copy,native:!!native})
+  return
+ }
+ if(kind==='launcher'){
+  render(back()+'<section id="launcher"></section>','launcher')
+  cleanup=mountLauncher($('#launcher'),value,{native:!!native,copy,notify,
+    edit:()=>edit(value.kind,''),showProfile:value=>edit('telegram',value),
+    speak:text=>{if(fromVoice)voiceReply=voice.speak(text)}})
+  return
+ }
+ if(kind==='listen'){
+  render(back()+'<h1>'+tr('Настройка голоса','Voice setup')+'</h1><div id="voice-pack"></div><div id="voice-check"></div>'+
+    '<h2>'+tr('Системная диктовка','System dictation')+'</h2><p>'+tr('В поле команды нажмите микрофон клавиатуры и продиктуйте текст. Затем нажмите «Готово».','Tap the microphone on your keyboard, dictate your command and tap Go.')+'</p>'+
+    btn('kbd-voice',tr('Открыть поле команды','Enter command'),native?'primary':'secondary')+
+    (native||voice.canListen()&&!localSpeech?.enabled()?btn('try-system',tr('Использовать микрофон системы','Try system voice input')):'')+
+    btn('voice-permissions',tr('Проверить разрешения','Check permissions')),'shield')
+  const mic=native?null:mountMicTest($('#voice-check'),{notify,beforeStart:()=>voice.stopVoice()})
+  const setup=modelPanel($('#voice-pack'),{notify,beforeStart:()=>{mic?.reset?.();voice.stopVoice()},go:to=>{
+    if(to==='dictate'||to==='apps'){home();dictate(to)}else {route(to);if(to==='companion')$('#iskraTalk')?.click()}
+  }})
+  on('kbd-voice',()=>{home();$('#command')?.focus()})
+  on('voice-permissions',()=>route('device'))
+  on('try-system',()=>{sessionStorage.setItem('pulse-system-choice','yes');localSpeech?.disable();home();dictate()})
+  cleanup=()=>{setup();mic?.()}
+  return
+ }
+ if(kind==='device'||kind==='install'){
+  render(back()+'<div id="device-root"></div>','shield')
+  const go=to=>{
+   if(to==='plan'){settings();$('#planPanel')?.scrollIntoView?.({block:'center'});return}
+   if(to==='inbox')return inbox()
+   if(to==='media'){
+    render(back()+'<h1>'+tr('Фото и видео','Photos and videos')+'</h1>'+btn('show-photo',i('photo')+labels.photo)+btn('show-video',i('video')+labels.video))
+    on('show-photo',()=>route('photo'));on('show-video',()=>route('video'));return
+   }
+   route(to)
+  }
+  cleanup=kind==='device'?mountDevice($('#device-root'),{go,voice,listen,notify}):mountInstall($('#device-root'),go)
+  return
+ }
+ if(kind==='companion'){
+  render('','companion')
+  const remote=planOptIn&&planStatus()?.signedIn?createPlanModel():undefined
+  planOptIn=false
+  cleanup=mountCompanion(main,{back:home,notify,execute:text=>execute(text,true),listen,
+    localSpeech,canListen:voice.canListen,canAutoListen:voice.canAutoListen,openVoiceSetup:()=>route('listen'),
+    speak:voice.speak,stopVoice:voice.stopVoice,quick,startStandby,chatModel:remote,
+    connectChat:window.PulseChatPlan?()=>{settings();$('#planPanel')?.scrollIntoView?.({block:'center'})}:undefined})
+  return
+ }
+ if(kind==='alarm'){
+  render('','alarm')
+  cleanup=mountAlarm(main,value,{back:home,notify,requestID:uuid7,say:fromVoice?text=>voiceReply=voice.speak(text):say})
+  return
+ }
+ if(kind==='telegram'&&!value)return route('launcher',{kind:'telegram'})
+ if(kind==='contact'&&value.length>60)value=''
+ if(media.includes(kind)){
+  render('')
+  cleanup=mountMedia(main,kind,{notify,back:home,sendImage:queueEnabled?sendImage:undefined})
+  if(['audio','video'].includes(kind)){
+   main.insertAdjacentHTML('beforeend',btn('mediaStandby',i('mic')+tr(' Слушать по имени',' Listen for my wake name'),'quiet'))
+   on('mediaStandby',startStandby)
+  }
+ }else if(kind==='contact')contacts(value)
+ else edit(kind,value)
+}
+function edit(kind,value=''){
+ const multi=['note','x','form'].includes(kind)
+ const placeholder=hints[kind]||tr('Поиск или пустая строка','Search or leave blank')
+ render(back()+title(kind)+'<p>'+tips[kind]+'</p><label>'+(multi?tr('Текст','Text'):kind==='email'?tr('Адрес','Address'):['call','sms'].includes(kind)?tr('Номер телефона','Phone number'):kind==='web'?tr('Ссылка','Link'):tr('Поиск','Search'))+
+ (multi?'<textarea rows="6" maxlength="12000" id="value"></textarea>':'<input id="value" maxlength="512" inputmode="'+(['call','sms'].includes(kind)?'tel':kind==='web'?'url':kind==='email'?'email':'text')+'">')+'</label>'+
+ (kind==='call'?btn('pick',i('contact')+tr(' Выбрать контакт',' Choose a contact')):'')+
+ (kind==='form'?btn('sample',tr('Пример заявления','Example form')):'')+
+ btn('prepare',kind==='note'?tr('Сохранить заметку','Save note'):tr('Проверить действие','Review action'),'primary')+
+ (vault.guest?tr('<p class="fine">В демо журнал очищается при выходе из приложения.</p>','<p class="fine">Demo history clears when you leave the app.</p>'):''))
+ $('#value').placeholder=placeholder;$('#value').value=value
+ on('pick',()=>contacts(''));on('sample',()=>$('#value').value=hints.form)
+ on('prepare',()=>prepare(validate(kind,$('#value').value)))
+}
+function contacts(name){
+ const hasPicker=native||navigator.contacts?.select
+ render(back()+title('contact')+(name?tr('<div class="card">Запрос из команды · ','<div class="card">From your command · ')+e(name)+'</div>':'')+
+ tr('<p>Выберите человека и номер самостоятельно. Pulse не читает всю адресную книгу.</p>','<p>Choose the person and their phone number. Pulse does not read your entire address book.</p>')+
+ (hasPicker?btn('nativePick',tr('Выбрать в контактах','Choose from Contacts'),'primary'):'')+
+ '<input type="file" id="vcf" accept=".vcf,text/vcard,text/x-vcard" hidden>'+
+ btn('loadVcf',tr('Открыть карточку .vcf','Open a .vcf card'),hasPicker?'secondary':'primary')+
+ tr('<div id="numbers"></div><p class="fine">На iPhone откройте контакт, выберите «Поделиться контактом» и сохраните карточку в «Файлы». Откройте её здесь. Для разового звонка проще скопировать номер.</p>','<div id="numbers"></div><p class="fine">On iPhone, open the contact, tap Share Contact and save it to Files. Open that card here. For a single call, you can paste the number instead.</p>')+
+ btn('manual',tr('Вставить номер','Paste a number'))+
+ (!native?tr('<details><summary>Выбор через «Быстрые команды»</summary><p>Один раз создайте свою команду с именем Pulse Contact. Добавьте «Выбрать контакт», получение телефонных номеров, «Выбрать из списка», меню с выбранным номером и вариантами «Отмена» и «Позвонить». Только в ветку «Позвонить» поместите действие звонка на выбранный номер. Сначала протестируйте его с предупреждением вместо звонка.</p><p>Проверьте свою команду перед запуском. Она работает отдельно от Pulse.</p><a class="secondary" href="shortcuts://run-shortcut?name=Pulse%20Contact">Запустить Pulse Contact</a></details>','<details><summary>Use Apple Shortcuts</summary><p>Create a shortcut called Pulse Contact. Add Select Contact, get the phone numbers, Choose from List and Choose from Menu. Show the selected number and provide Cancel and Call choices. Add a call only inside the Call branch. Test with an alert first.</p><p>Check the shortcut before running it. It runs separately from Pulse.</p><a class="secondary" href="shortcuts://run-shortcut?name=Pulse%20Contact">Run Pulse Contact</a></details>'):''))
+ on('manual',()=>edit('call'));on('loadVcf',()=>$('#vcf').click())
+ const box=$('#numbers')
+ function choose(numbers){
+  if(!box.isConnected)return
+  const list=[...new Set(numbers.flatMap(n=>{try{return [validate('call',n).value]}catch{return []}}))]
+  if(!list.length){notify(tr('Не удалось выделить номер. Вставьте его вручную.','Could not extract a number. Paste it manually.'));return}
+  box.innerHTML=tr('<p>Выберите номер для сверки</p>','<p>Choose a number to check</p>')+list.map((n,j)=>btn('num'+j,e(n))).join('')
+  list.forEach((n,j)=>on('num'+j,()=>edit('call',n)))
+ }
+ on('nativePick',async()=>{
+   if(android)return android.pickPhone()
+   if(native)return native.postMessage(null)
+   const result=await navigator.contacts.select(['tel'],{multiple:false})
+   choose(result[0]?.tel||[])
+ })
+ $('#vcf').onchange=async ev=>{
+  const file=ev.target.files[0];ev.target.value=''
+  if(!file)return
+  if(file.size>65536)return notify(tr('Выберите одну карточку до 64 КБ.','Choose one contact card up to 64 KB.'))
+  try{
+   const v=(await file.text()).replace(/\r?\n[ \t]/g,'')
+   if((v.match(/^BEGIN:VCARD\s*$/gim)||[]).length!==1)throw Error()
+   choose([...v.matchAll(/^(?:item\d+\.)?TEL(?:;[^:\r\n]*)?:(?:tel:)?([^\r\n]+)$/gim)].map(m=>m[1]))
+  }catch{notify(tr('Нужна одна карточка контакта в формате vCard.','Choose a single contact in vCard format.'))}
+ }
+}
+window.addEventListener('gala-phone',ev=>{if(vault&&$('#numbers')&&ev.detail)edit('call',ev.detail)})
+async function save(next,after){
+ if(busy||!vault)return
+ busy=true
+ const stamp=epoch
+ try{
+  await vault.save(next)
+  if(stamp===epoch){vault.items=next;after()}
+ }catch(err){if(stamp===epoch){lock();notify(err.message)}}
+ finally{if(stamp===epoch)busy=false}
+}
+function prepare(proposal){
+ const prior=vault.items.find(t=>t.kind===proposal.kind&&t.value===proposal.value&&['draft','unknown'].includes(t.state))
+ if(prior){review(prior);notify(tr('Уже есть похожая задача. Проверьте её статус.','A similar task already exists. Check its status first.'));return}
+ if(vault.items.length>=200)throw Error(tr('Удалите завершённые записи из журнала.','Remove completed history items to make room.'))
+ const t={...proposal,id:uuid7(),created:Date.now(),state:proposal.kind==='note'?'saved':'draft'}
+ return save([t,...vault.items],()=>review(t))
+}
+function review(task,approved=false){
+ const {kind,value,state}=task
+ const link=href(task)
+ const label={x:tr('Открыть редактор X','Open the X editor'),call:tr('Вызвать ','Call ')+value,sms:tr('Открыть Сообщения','Open Messages'),email:tr('Открыть Почту','Open Mail'),maps:tr('Открыть Карты','Open Maps'),form:tr('Открыть сайт','Open website'),web:tr('Открыть сайт','Open website')}
+ const text=kind==='form'?JSON.stringify(JSON.parse(value),null,2):value||labels[kind]
+ render(back()+title(kind)+'<div class="card task" dir="auto">'+e(text)+'</div>'+
+ (link?'<p class="fine">'+e(link.startsWith('https:')?new URL(link).hostname:labels[kind])+' · '+e(date(task.created))+'</p>':'')+
+ (['x','note','form'].includes(kind)?btn('copy',i('copy')+tr(' Скопировать',' Copy')):'')+
+ '<p>'+(kind==='note'&&vault.guest?tr('Заметка в демо исчезнет при блокировке.','This demo note disappears when Pulse locks.'):tips[kind]||tr('Проверьте запрос и приложение.','Review the request and its destination.'))+'</p>'+
+ (state==='draft'?btn('allow',i('shield')+tr(' Разрешить один раз',' Allow once'),'primary')+btn('dismiss',tr('Отменить','Cancel')):
+ approved?'<a id="open" class="primary" rel="noopener noreferrer" href="'+e(link)+'">'+e(label[kind]||tr('Открыть ','Open ')+labels[kind])+tr('</a><p class="fine">Переход может открыть сайт вместо приложения. Если уйти с этого экрана, ссылка будет закрыта.</p>','</a><p class="fine">This link may open a website instead of an app. It expires when you leave this screen.</p>'):
+ state==='unknown'?tr('<p class="warning">Разрешение выдано. Проверьте итог в другом приложении перед повтором.</p>','<p class="warning">Approved. Verify the result in the other app before trying again.</p>')+btn('close',tr('Я проверил, закрыть задачу','I checked, close task'),'primary'):
+ '<div class="row">'+i('check')+states[state]+'</div>'+btn('delete',tr('Удалить запись','Delete entry'))))
+ const update=(state,go)=>{
+  const updated={...task,state}
+  return save(vault.items.map(t=>t.id===updated.id?updated:t),()=>go(updated))
+ }
+ on('allow',()=>update('unknown',t=>review(t,true)))
+ on('dismiss',()=>update('cancelled',journal))
+ on('close',()=>update('closed',journal))
+ on('delete',()=>save(vault.items.filter(t=>t.id!==task.id),journal))
+ on('copy',()=>copy(value))
+ const a=$('#open')
+ if(approved&&a&&kind==='web'&&window.PulseReader?.openReader&&readerAllowed(link)){
+  const reader=document.createElement('button')
+  reader.className='secondary';reader.id='read-voice'
+  reader.textContent=tr('Читать с голосовым управлением','Open in Voice Reader')
+  a.after(reader)
+  reader.onclick=ev=>{
+   if(!ev.isTrusted||!vault||a.dataset.used||!a.isConnected)return
+   a.dataset.used='true';reader.disabled=true;a.removeAttribute('href')
+   window.PulseReader.openReader(link)
+  }
+ }
+ if(a){
+  a.oncontextmenu=a.ondragstart=()=>false
+  a.onclick=ev=>{
+   if(!ev.isTrusted||!vault||a.dataset.used){ev.preventDefault();return}
+   a.dataset.used='true'
+   setTimeout(()=>{a.removeAttribute('href');if(vault&&a.isConnected)review(task)},0)
+  }
+ }
+}
+async function copy(text){
+ try{await navigator.clipboard.writeText(text);notify(tr('Скопировано в системный буфер.','Copied to clipboard.'))}
+ catch{const area=document.createElement('textarea');area.value=text;main.append(area);area.select();notify(tr('Скопируйте выделенный текст вручную.','Copy the selected text manually.'))}
+}
+function journal(){
+ render(tr('<h1>Журнал</h1><p>','<h1>History</h1><p>')+(vault.guest?tr('В демо задачи исчезают при блокировке.','Demo tasks disappear when Pulse locks.'):tr('Задачи хранятся на этом устройстве. Статус внешнего действия проверяете вы.','Tasks stay on this device. Check the result in the other app yourself.'))+'</p>'+
+ (vault.items.map((t,j)=>btn('task'+j,badge(t.kind)+'<span>'+labels[t.kind]+'<small>'+states[t.state]+' · '+date(t.created)+'</small></span>','entry')).join('')||tr('<div class="card">Пока нет задач</div>','<div class="card">No tasks yet</div>')),'clock')
+ vault.items.forEach((t,j)=>on('task'+j,()=>review(t)))
+}
+let planOptIn=false
+function backgroundState(){
+ try{return JSON.parse(android?.backgroundState?.()||'null')}catch{return null}
+}
+function displayBackground(state=backgroundState()){
+ const panel=$('#bgPanel')
+ if(!panel||!state)return
+ const reasons={
+  starting:tr('Запускаю…','Starting…'),awaiting:tr('Слушаю команду…','Waiting for a command…'),
+  unsupported:tr('Нужны Android 12+ и распознавание на устройстве.','Requires Android 12+ and on-device recognition.'),
+  microphone:tr('Разрешите микрофон.','Allow microphone access.'),
+  notifications:tr('Разрешите уведомления для кнопки остановки.','Allow notifications for the stop button.'),
+  busy:tr('Микрофон занят.','Microphone busy.'),
+  language:tr('Установите локальный языковой пакет диктовки.','Install the offline speech language pack.'),
+  locked:tr('Остановлено при блокировке.','Stopped when locked.'),
+  timeout:tr('Время ожидания истекло.','Standby expired.'),
+  error:tr('Сервис распознавания недоступен.','Recognition unavailable.')
+ }
+ $('#bgState').textContent=reasons[state.reason]||(state.active?
+   tr('Включено до ','Active until ')+new Date(state.until).toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit'}):tr('Выключено','Off'))
+ $('#bgStart').hidden=!!state.active
+ $('#bgStart').disabled=!state.available
+ $('#bgStop').hidden=!state.active
+}
+function displayPlan(info=planStatus()){
+ if(!$('#planPanel')||!info)return
+ const busy=info.state==='authorizing'||info.state==='sending'
+ $('#planState').textContent=info.error|| (busy?tr('Ожидание ответа…','Waiting for a response…'):
+   info.signedIn?tr('Подключено','Connected')+(info.account?' · '+info.account:''):tr('Не подключено','Not connected'))
+ $('#planIn').hidden=info.signedIn||busy
+ $('#planUse').hidden=!info.signedIn||busy
+ $('#planOut').hidden=!info.signedIn||busy
+ $('#planForget').hidden=!info.registered||busy
+ $('#planCancel').hidden=!busy
+}
+window.addEventListener('pulse-background',ev=>{if(vault)displayBackground(ev.detail)})
+window.addEventListener('pulse-plan',ev=>{
+ if(!ev.detail?.signedIn)planOptIn=false
+ if(vault)displayPlan(ev.detail)
+})
+function settings(){
+ render('<h1>'+tr('Настройки','Settings')+'</h1>'+setupLink()+
+ '<form class="prefs" id="assistantPrefs"><label for="assistantName">'+tr('Имя помощника','Assistant name')+'</label>'+
+ '<input id="assistantName" maxlength="24" autocomplete="off" placeholder="'+defaultName+'">'+
+ '<label for="language">'+tr('Язык интерфейса и голоса','App and voice language')+'</label>'+
+ '<select id="language"><option value="auto">'+tr('Как на устройстве','Use device language')+' · '+(pickLocale(deviceLanguages()).startsWith('en')?'English':'Русский')+'</option><option value="ru">Русский</option><option value="en">English</option></select>'+
+ '<p class="fine">'+tr('Доступны русский и английский. Для остальных языков выбран английский. Имя хранится на этом устройстве.','Russian and English are available. English is the fallback. The name stays on this device.')+'</p>'+
+ '<button class="primary" id="prefsSave">'+tr('Сохранить','Save settings')+'</button></form>'+
+ '<h2>'+tr('Голосовое управление','Voice control')+'</h2>'+
+ btn('standbySettings',i('mic')+tr(' Слушать по имени',' Listen for my wake name'))+
+ '<p class="fine">'+tr('Пока Pulse открыт, скажите «','While Pulse is open, say “')+e(assistantName())+
+ tr(', следующая песня». Для другой команды снова произнесите имя. Имя не проверяет личность.',', next track”. Use the name again for each command. A name is not proof of identity.')+'</p>'+
+ phraseMarkup()+
+ (android?.startBackground?'<section class="prefs" id="bgPanel"><h2>'+tr('Музыка в фоне','Background media')+'</h2><p id="bgState" role="status"></p>'+
+ '<p class="fine">'+tr('После сворачивания, пока экран включён. Микрофон обрабатывает речь на устройстве. Команды по имени управляют системным плеером. Остановить можно из уведомления или заблокировав телефон.','While minimized with the screen on. Speech is processed on this device. Use the wake name to control the system player. Stop from the notification or lock the phone.')+'</p>'+
+ btn('bgStart',tr('Включить на 15 минут','Start for 15 minutes'),'primary')+btn('bgStop',tr('Остановить','Stop'))+'</section>':
+ '<p class="fine">'+tr('При сворачивании голос Pulse отключается. На iPhone используйте «Быстрые команды» и Siri.','Pulse stops listening when hidden. On iPhone, use Shortcuts and Siri.')+'</p>')+
+ btn('voice',speakEnabled?tr('Выключить озвучивание','Disable spoken replies'):tr('Включить озвучивание','Enable spoken replies'))+
+ '<p class="fine">'+tr('Диктовку и озвучивание может обрабатывать поставщик сервиса. Не произносите секреты.','Speech services may process your audio. Keep secrets out of voice commands.')+'</p>'+
+ (window.PulseChatPlan?'<section class="prefs" id="planPanel"><h2>ChatGPT</h2><p id="planState" role="status"></p>'+
+ '<p class="fine">'+tr('Вход через системный браузер. Использование тарифа требует согласия. Запросы могут расходовать лимит или кредиты. История ChatGPT и ваша Точка не подключаются.','Sign in using the system browser. Plan usage requires consent. Prompts can use your allowance or credits. Your ChatGPT history and personal Dot stay separate.')+'</p>'+
+ btn('planIn',tr('Продолжить с ChatGPT','Continue with ChatGPT'),'primary')+
+ btn('planUse',tr('Открыть беседу с ChatGPT','Start a ChatGPT conversation'),'primary')+
+ btn('planCancel',tr('Отменить','Cancel'))+btn('planOut',tr('Выйти из ChatGPT','Sign out of ChatGPT'))+
+ btn('planForget',tr('Забыть подключения','Forget connections'),'quiet')+'</section>':'')+
+ '<h2>'+tr('Доступ и журнал','Access and history')+'</h2><div class="card">'+
+ (vault.guest?tr('Демо без личного журнала. Для сохранения включите защиту.','Demo mode. Enable protection to save history.'):
+ tr('Журнал зашифрован. Автоблокировка через 2 минуты бездействия или при уходе из приложения.','Encrypted on this device. Locks after two minutes of inactivity or when you leave the app.'))+'</div>'+
+ (vault.guest?btn('setup',tr('Создать фразу и PIN','Set up passphrase and PIN'),'primary'):btn('lock',tr('Заблокировать','Lock Pulse'),'primary'))+
+ '<details><summary>'+tr('Что хранится','What is stored')+'</summary><p>'+
+ tr('Фраза и PIN защищают журнал. Восстановления нет. При удалении данных журнал стирается. Системный выбор файла может сохранить экран до минуты. Используйте блокировку телефона.',
+ 'Your passphrase and PIN protect local history. There is no recovery. Clearing app data removes history. A file picker may preserve this screen for one minute. Use device lock.')+'</p>'+
+ (!queueEnabled?'':'<p>'+tr('Аккаунт ChatGPT защищает очередь отдельно. Задачи доступны 30 минут. При принятии или отклонении текст удаляется. Снимок доступен до 10 минут. Просроченные данные очищаются при следующем действии.',
+ 'Your ChatGPT account protects the queue separately. Tasks expire after 30 minutes. Receiving or dismissing a task deletes its text. Image access expires after 10 minutes. Expired data is cleared on later activity.')+'</p>')+
+ '<p>'+tr('Не используйте для платежей и секретов. Проверяйте номера и адреса.','Keep payments and secrets out of Pulse. Check numbers and addresses.')+'</p></details><p class="fine">ArtSoul Pulse · 0.7</p>','shield')
+ linkSetup()
+ $('#language').value=preference
+ $('#assistantName').value=assistantName()===defaultName?'':assistantName()
+ $('#assistantPrefs').onsubmit=event=>{
+  event.preventDefault()
+  const choice=$('#language').value,name=$('#assistantName').value
+  try{
+   guard(name)
+   savePreferences(choice,name)
+   android?.stopBackground?.()
+   if(choice!==preference){voice.reset();location.reload();return}
+   settings()
+   notify(tr('Сохранено. Скажите «','Saved. Say “')+assistantName()+tr('».','”.'))
+  }catch(err){notify(err.message)}
+ }
+ on('lock',explicitLock);on('setup',()=>login())
+ on('standbySettings',startStandby)
+ bindPhrases(notify,()=>{standby.stop();voice.reset()})
+ on('voice',()=>{speakEnabled=!speakEnabled;localStorage.setItem('pulse-say',speakEnabled?'1':'0');settings();say(tr('Озвучивание включено','Voice feedback on'))})
+ on('bgStart',()=>{
+  if(confirm(tr('Разрешить ожидание имени в фоне на 15 минут? Микрофон будет активен. Любой, кто произнесёт имя, сможет управлять музыкой.','Listen in the background for 15 minutes? The microphone will stay on. Anyone saying the name can control playback.'))){
+   voice.stopVoice();android.startBackground(assistantName(),15)
+  }
+ })
+ on('bgStop',()=>android.stopBackground())
+ on('planIn',()=>window.PulseChatPlan.signIn(lang))
+ on('planUse',()=>{if(planStatus()?.signedIn){planOptIn=true;route('companion')}})
+ on('planOut',()=>{planOptIn=false;window.PulseChatPlan.signOut()})
+ on('planForget',()=>{planOptIn=false;window.PulseChatPlan.forget()})
+ on('planCancel',()=>window.PulseChatPlan.cancel())
+ displayBackground();displayPlan()
+}
+
+let speakEnabled=localStorage.getItem('pulse-say')==='1'
+function say(text){
+ if(speakEnabled)return voiceReply=voice.speak(text)
+}
+async function api(name,data){
+ if(!queueEnabled)throw Error(tr('Очередь недоступна.','No online inbox.'))
+ const res=await fetch('./api/'+name,data?{method:'POST',headers:{'Content-Type':'application/json','X-Pulse':'1'},body:JSON.stringify(data)}:{cache:'no-store'})
+ if(!res.ok||!res.headers.get('content-type')?.includes('json'))throw Error(res.status===409?tr('Эта задача уже принята или устарела.','This task has already been received or has expired.'):tr('Проверьте вход через ChatGPT и соединение.','Check your ChatGPT sign-in and connection.'))
+ return res.json()
+}
+async function poll(){
+ if(!vault||vault.guest||!queueEnabled||document.hidden)return
+ const seq=++pollId,stamp=epoch
+ try{
+  const result=await api('inbox')
+  if(seq!==pollId||stamp!==epoch)return
+  connected=true;items=result.items;mediaUntil=result.mediaUntil
+  if(!mediaUntil)code=''
+ }catch{if(seq!==pollId||stamp!==epoch)return;connected=false;items=[]}
+ summary();drawNav()
+}
+function summary(){
+ if($('#inbound')){
+  $('#inbound').innerHTML=items.length?btn('unread',i('inbox')+tr(' Задачи из ChatGPT · ',' Tasks from ChatGPT · ')+items.length,'incoming'):''
+  on('unread',inbox)
+ }
+ if(!$('#queue'))return
+ $('#queue').innerHTML=(connected?tr('<p class="signal">Очередь доступна · ','<p class="signal">Queue available · ')+date(Date.now())+'</p>':tr('<p>Нет связи с очередью. Обновите после входа.</p>','<p>Cannot access the queue. Sign in and refresh.</p>'))+
+ (mediaUntil>Date.now()?tr('<div class="card">Доступ к снимку до ','<div class="card">Image available until ')+e(date(mediaUntil))+(code?'<strong class="code">'+code+'</strong>':'')+btn('revoke',tr('Отозвать снимок','Revoke image'))+'</div>':'')+
+ (items.map(t=>btn('q'+t.id,badge(t.kind)+'<span>'+e(labels[t.kind])+'<small>'+date(t.created)+tr(' · Открыть запрос</small></span>',' · Open request</small></span>'),'entry')).join('')||(connected?tr('<div class="card">Новых задач нет</div>','<div class="card">No new tasks</div>'):''))
+ for(const t of items)on('q'+t.id,()=>proposal(t))
+ on('revoke',revoke)
+}
+function inbox(){
+ if(!queueEnabled){
+  const signIn=!!window.PulseChatPlan
+  render('<h1>ChatGPT</h1>'+
+    (signIn?'<p>'+tr('Подключите свой аккаунт в Pulse Connected. История чатов и ваша Точка остаются в ChatGPT.','Link your account in Pulse Connected. Previous conversations and your Dot stay in ChatGPT.')+'</p>'+
+      btn('connect-account',tr('Настроить вход через ChatGPT','Set up ChatGPT sign-in'),'primary'):'')+
+    '<h2>'+tr('Передать команду','Send a command')+'</h2><p>'+
+    (android?tr('Выделите команду в чате и нажмите «Поделиться» → Pulse. Можно и просто вставить текст на главном экране.','Select the command in chat and choose Share → Pulse. Or paste it on the home screen.'):
+      tr('Скопируйте команду из чата, вставьте её в поле на главном экране и нажмите «Готово».','Copy a command from chat, paste it into the home screen and tap Go.'))+
+    '</p>'+btn('paste-command',i('copy')+tr(' Ввести команду',' Enter a command'))+
+    '<p class="fine">'+tr('Очередь задач из ChatGPT доступна в личной веб-версии Pulse. Доступ к устройству остаётся под вашим контролем.','The ChatGPT inbox is available in your personal web edition of Pulse. You control access on your device.')+'</p>','inbox')
+  on('connect-account',()=>{settings();$('#planPanel')?.scrollIntoView?.({block:'center'})})
+  on('paste-command',()=>{home();$('#command')?.focus()})
+  return
+ }
+ render(tr('<h1>Из ChatGPT</h1>','<h1>ChatGPT</h1>')+
+ (vault.guest?tr('<p>Войдите под тем же аккаунтом ChatGPT и задайте локальную фразу и PIN для этого браузера.</p>','<p>Use the same ChatGPT account and set up a local passphrase and PIN for this browser.</p>')+btn('protect',tr('Включить защиту','Enable protection'),'primary'):
+ '<div id="queue"></div>'+btn('refresh',tr('Обновить','Refresh')))+
+ tr('<h2>Как передать команду</h2><p>В чате подключите ArtSoul Pulse, если он доступен. Попросите использовать инструмент pulse_prepare.</p><div class="card">Через ArtSoul Pulse найди джаз в YouTube Music. Передай задачу на мой телефон.</div>','<h2>Send a command</h2><p>Connect ArtSoul Pulse in your chat if available. Ask it to use pulse_prepare.</p><div class="card">Use ArtSoul Pulse to find jazz on YouTube Music. Send the task to my phone.</div>')+
+ btn('example',i('copy')+tr(' Скопировать просьбу',' Copy request'))+
+ tr('<p>Откройте Pulse и примите задачу. Если плагин недоступен, вставьте ответ в поле на главной. Веб-версия работает при открытом экране.</p>','<p>Open Pulse to review your task. If the plugin is unavailable, paste the reply on the home screen.</p>'),'inbox')
+ on('protect',()=>login(inbox));on('refresh',poll);on('example',()=>copy(tr('Вызови ArtSoul Pulse, инструмент pulse_prepare, kind music, value jazz. Дай ссылку на входящие.','Use ArtSoul Pulse, tool pulse_prepare, kind music, value jazz. Link me to the inbox.')))
+ summary();poll()
+}
+function proposal(t){
+ const clean=validate(t.kind,t.value)
+ if(t.kind==='alarm')clean.value=anchorAlarm(clean.value,t.created)
+ render(back()+title(t.kind)+tr('<p>Из ChatGPT · ','<p>From ChatGPT · ')+date(t.created)+'</p><div class="card task">'+e(clean.value||labels[t.kind])+tr('</div><p>Принять в Pulse для проверки? Внешнее действие потребует отдельного подтверждения.</p>','</div><p>Accept for review? External actions require a separate confirmation.</p>')+btn('receive',tr('Принять','Accept'),'primary')+btn('reject',tr('Отклонить','Decline')),'inbox')
+ const resolve=async status=>{
+  const stamp=epoch
+  await api('resolve',{id:t.id,status})
+  if(stamp!==epoch)return
+  items=items.filter(x=>x.id!==t.id)
+  if(status==='dismissed')inbox()
+  else if(media.includes(t.kind)||t.kind==='contact'||t.kind==='alarm')route(t.kind,clean.value)
+  else await prepare(clean)
+  poll()
+ }
+ on('receive',()=>resolve('received'));on('reject',()=>resolve('dismissed'))
+}
+async function revoke(){
+ const stamp=epoch
+ await api('remove-image',{})
+ if(stamp===epoch){code='';mediaUntil=0;inbox();notify(tr('Снимок удалён из очереди.','Image removed from the queue.'))}
+}
+async function sendImage(image){
+ if(vault.guest){
+  if(confirm(tr('Чтобы передать изображение, сначала настройте локальный вход. После этого выберите снимок заново. Перейти к настройке?','To share an image, first set up local protection, then select the image again. Set up now?')))login(()=>route('photo'))
+  return
+ }
+ if(!confirm(tr('Передать уменьшенную копию этого кадра в личную очередь Pulse на 10 минут? Предыдущий снимок будет заменён. Чат получит его только по одноразовому коду.','Share a smaller copy of this frame in your private queue for 10 minutes? It replaces the previous image. Chat needs a one-time code to view it.')))return
+ const stamp=epoch
+ const canvas=document.createElement('canvas')
+ const scale=Math.min(1,1080/Math.max(image.naturalWidth,image.naturalHeight))
+ canvas.width=Math.max(1,Math.round(scale*image.naturalWidth));canvas.height=Math.max(1,Math.round(scale*image.naturalHeight))
+ canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height)
+ let jpeg
+ for(const q of [.84,.65,.42,.23]){jpeg=canvas.toDataURL('image/jpeg',q).split(',')[1];if(jpeg.length<=400000)break}
+ canvas.width=0
+ if(!jpeg||jpeg.length>400000){notify(tr('Кадр слишком большой. Попробуйте другое фото.','The frame is too large. Try another image.'));return}
+ const res=await api('share-image',{jpeg})
+ if(stamp!==epoch)return
+ ++pollId
+ code=res.code;mediaUntil=res.expires
+ const request=tr('Используй ArtSoul Pulse, инструмент pulse_view_image. Код снимка ','Use ArtSoul Pulse, tool pulse_view_image. Image code ')+code+tr('. Опиши, что видишь.','. Describe what you see.')
+ render(back()+tr('<h1>Снимок готов</h1><p>Вставьте просьбу в свой чат с подключённым ArtSoul Pulse. Код действителен до ','<h1>Image ready</h1><p>Paste this request into a chat with ArtSoul Pulse connected. The code works until ')+date(mediaUntil)+tr(' и только для этого аккаунта.</p><div class="card task">',' and only for this account.</p><div class="card task">')+e(request)+'</div>'+btn('copy',i('copy')+tr(' Скопировать просьбу',' Copy request'),'primary')+btn('revoke',tr('Отозвать снимок','Revoke image'))+tr('<p class="fine">Это одноразовый код снимка. Не вводите PIN телефона и секретную фразу в чате. После просмотра копия может оставаться в переписке.</p>','<p class="fine">This is a one-time image code. Never enter your phone PIN or passphrase in chat. The shared copy may remain in chat.</p>'),'inbox')
+ on('copy',()=>copy(request));on('revoke',revoke)
+}
+function launch(){
+ const current=new URL(location.href)
+ const key=current.searchParams.get('open')||current.hash.slice(1)
+ if(!native && key){
+  try{history.replaceState(null,'',current.pathname)}catch{}
+ }
+ if(['listen','device','install','workspace'].includes(key))return route(key)
+ if(key==='inbox')return inbox()
+ if(key==='voice')return examples()
+ if(key==='settings')return settings()
+ if(key==='alarm')return route('alarm',alarmFromLink(current.searchParams))
+ if(actions.includes(key)||key==='companion')return route(key)
+ home()
+}
+window.addEventListener('hashchange',()=>{if(vault&&location.hash)launch()})
+async function boot(){
+ try{
+  exists=await openDB()
+  if(exists)login(launch)
+  else{vault=guest();if(!handleTalk()&&!sharedText())launch()}
+  setInterval(poll,15000)
+ }catch{main.innerHTML=tr('<h1>Хранилище недоступно</h1><p>Разрешите хранение данных сайта в Safari и перезагрузите страницу.</p>','<h1>Storage unavailable</h1><p>Allow storage for this site and reload.</p>')}
+}
+boot()
