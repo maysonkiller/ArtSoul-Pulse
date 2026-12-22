@@ -55,3 +55,6 @@
 "Return the signed alarm time and check time in your browser to" = "Return the signed alarm time and check time in your browser to";
 "First connection code" = "First connection code";
 "The alarm was saved. To retry reporting, open the same task in your browser." = "The alarm was saved. To retry reporting, open the same task in your browser.";
+"Open Pulse Camera" = "Open Pulse Camera";
+"Open camera in ArtSoul Pulse" = "Open camera in ArtSoul Pulse";
+"Open the Pulse camera using its on-device opening preference. Recording is a separate choice." = "Open the Pulse camera using its on-device opening preference. Recording is a separate choice.";
