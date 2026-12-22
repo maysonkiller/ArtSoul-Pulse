@@ -24,12 +24,17 @@ final class VoiceInput {
     private var silence: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
 
-    func start(locale requested: String? = nil,
+    private var localOnly = false
+
+    func start(locale requested: String? = nil, localOnly: Bool = false,
                progress: @escaping (VoiceTurn.Phase) -> Void = { _ in },
                completion: @escaping (String, VoiceTurn.Failure?) -> Void) {
         cancel()
+        self.localOnly = localOnly
         guard foreground else { completion("", nil); return }
-        if requested == "device" {
+        if localOnly, let tag = requested, ["pl","ru"].contains(tag) {
+            recognitionLocale = Locale(identifier: tag == "pl" ? "pl-PL" : "ru-RU")
+        } else if requested == "device" {
             // Do not accept a replacement device locale from the web layer.
             guard let selected = PulseLanguage.deviceSpeechLocale(
                 first: Locale.preferredLanguages.first, supported: SFSpeechRecognizer.supportedLocales()
@@ -109,6 +114,7 @@ final class VoiceInput {
               SFSpeechRecognizer.authorizationStatus() == .authorized,
               AVAudioApplication.shared.recordPermission == .granted else { finish("", error: .unavailable); return }
 
+        if localOnly && !speech.supportsOnDeviceRecognition {finish("",error:.unavailable);return}
         let session = AVAudioSession.sharedInstance()
         let category = session.category
         let mode = session.mode

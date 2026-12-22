@@ -5,6 +5,7 @@ import Foundation
 enum Suggestion: Equatable {
     case review(String)
     case companion
+    case labCamera
     case launch(LaunchDraft)
 
     static func command(_ raw: String) -> Self? {
@@ -90,6 +91,22 @@ struct OpenCompanionIntent: AppIntent {
     }
 }
 
+/// Only offers the local Pulse camera screen; does not record, enable a microphone, or alter Apple's Camera.
+struct OpenPulseCameraIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open camera in ArtSoul Pulse"
+    static let description = IntentDescription("Open the Pulse camera using its on-device opening preference. Recording is a separate choice.")
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
+    static var openAppWhenRun: Bool { true }
+    #if compiler(>=6.2)
+    @available(iOS 26, *)
+    static var supportedModes: IntentModes { .foreground }
+    #endif
+    @MainActor func perform() async throws -> some IntentResult {
+        Inbox.shared.offer(.labCamera)
+        return .result()
+    }
+}
+
 struct PreviewAlarmIntent: AppIntent {
     static let title: LocalizedStringResource = "Prepare an alarm in ArtSoul Pulse"
     static let description = IntentDescription("Review the time and confirm the alarm in Pulse.")
@@ -132,6 +149,12 @@ struct PulseShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Open Iskra",
             systemImageName: "bubble.left.and.bubble.right"
+        )
+        AppShortcut(
+            intent: OpenPulseCameraIntent(),
+            phrases: ["Open camera in \(.applicationName)"],
+            shortTitle: "Open Pulse Camera",
+            systemImageName: "camera"
         )
         AppShortcut(
             intent: PreviewAlarmIntent(),

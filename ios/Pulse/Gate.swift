@@ -14,6 +14,7 @@ final class Gate: UIViewController {
     private var ready = false
     private let alarmStore = pulseAlarmStore()
     private var alarmChecks = Set<String>()
+    private var labAlarm: (id:String, polish:Bool)?
     private var alarmReview: PulseAlarmRequest?
     private var afterAlarmPrompt: (() -> Void)?
     private var alarmDelivery: AlarmDelivery?
@@ -44,7 +45,7 @@ final class Gate: UIViewController {
     }
 #endif
     private var handlers: [String] {
-        let local = ["pickPhone", "pulseListen", "pulseStopListening", "pulseLaunch"] + CapabilityRequest.allCases.map(\.rawValue) +
+        let local = ["pickPhone", "pulseListen", "pulseStopListening", "pulseLaunch", "pulseNativeLab"] + CapabilityRequest.allCases.map(\.rawValue) +
             (alarmStore == nil ? [] : ["pulseSetAlarm", "pulseShowAlarms", "pulseAlarmStatus", "pulseDropReceipt"])
 #if PULSE_CONNECTED
         return local + ["pulsePlan"]
@@ -168,6 +169,7 @@ final class Gate: UIViewController {
         dropReceipt()
         Inbox.shared.discardVerification()
         alarmChecks.removeAll()
+        labAlarm=nil
         alarmReview = nil
         afterAlarmPrompt = nil
         cancelVoice()
@@ -250,6 +252,9 @@ final class Gate: UIViewController {
             send("pulse-preview", value: detail)
         case .review(let text):
             send("gala-input", value: text)
+        case .labCamera:
+            guard presentedViewController == nil, confirm == nil else{return}
+            send("pulse-lab-shortcut",value:"camera")
         case .companion:
             // Navigation only. Starting the microphone always requires local consent.
             web.evaluateJavaScript("window.dispatchEvent(new Event('pulse-talk'))", completionHandler: nil)
@@ -516,6 +521,47 @@ extension Gate: WKScriptMessageHandler, CNContactPickerDelegate {
         }
 #endif
         guard ready else { return }
+        if message.name == "pulseNativeLab" {
+            guard active, presentedViewController == nil, confirm == nil, alarmReview == nil,
+                  let fields = message.body as? [String:String], fields.count == 2,
+                  let kind=fields["kind"], let raw=fields["arg"], raw.utf8.count<=380 else { return }
+            let pair=raw.split(separator:"|",maxSplits:1).map(String.init)
+            guard let arg=pair.first else{return}
+            if kind=="catalog",["pl","ru"].contains(arg){send("pulse-lab-catalog",value:["lang":arg,"items":PulseLabCatalog.snapshot(arg)]);return}
+            if ["camera","stock","clock"].contains(kind) && (pair.count != 2 || PulseLabCatalog.snapshot(arg)[kind]?["k"] != pair[1]){send("pulse-lab-status",value:"missing");return}
+            if kind == "listen" {
+                let parts=arg.split(separator:":").map(String.init)
+                guard parts.count==2, ["pl","ru"].contains(parts[0]), UUID(uuidString:parts[1]) != nil else{return}
+                cancelVoice()
+                speech.start(locale:parts[0],localOnly:true){[weak self] text,error in
+                    self?.send("pulse-lab-transcript",value:["id":parts[1],"text":error == nil ? String(text.prefix(96)):""])
+                }
+                return
+            }
+            guard arg == "pl" || arg == "ru" else{return}
+            let pl=arg == "pl"
+            switch kind {
+            case "camera":
+                cancelVoice(); present(PulseNativeCamera(polish:pl),animated:true)
+            case "clock","stock":
+                // Fixed user-defined Shortcuts; not private Clock or Camera URL schemes.
+                let isClock=kind=="clock", name=isClock ? "Pulse Open Clock":"Pulse Open Camera"
+                let title=pl ? "Skrót użytkownika":"Команда пользователя"
+                let app=isClock ? (pl ? "Zegar":"Часы") : (pl ? "Aparat":"Камера")
+                let note=pl ? "iOS nie udostępnia tu bezpośredniej akcji. W aplikacji Skróty utwórz „\(name)” z akcją Otwórz aplikację → \(app). Sprawdź tę akcję przed użyciem. Nie otwiera ona konkretnej zakładki.":"Здесь нет прямой системной команды. В Командах создай «\(name)» с единственным действием Открыть приложение → \(app). Проверь содержимое перед запуском. Конкретная вкладка не гарантируется."
+                let alert=UIAlertController(title:title,message:note,preferredStyle:.alert)
+                alert.addAction(UIAlertAction(title:"OK",style:.default))
+                present(alert,animated:true)
+            case "seven":
+                if alarmStore != nil, let date=Calendar.current.nextDate(after:Date(),matching:DateComponents(hour:7,minute:0,second:0),matchingPolicy:.strict),
+                   let request=PulseAlarmRequest(body:["id":UUID().uuidString,"at":NSNumber(value:Int64(date.timeIntervalSince1970.rounded())*1000)]){
+                    labAlarm=(request.id,pl);reviewAlarm(request)
+                }else{let a=UIAlertController(title:"AlarmKit",message:pl ? "Brak systemowej obsługi alarmów Pulse w tej wersji iOS. Alarm nie został utworzony.":"На этой версии iOS системные будильники Pulse недоступны. Будильник не создан.",preferredStyle:.alert);a.addAction(UIAlertAction(title:"OK",style:.default));present(a,animated:true)}
+            default: break
+            }
+            return
+        }
+
         if message.name == "pulseLaunch" {
             if let target = PulseLaunch(body: message.body) { launch(target, from: browser) }
             return
@@ -725,6 +771,21 @@ private extension Gate {
                 return
             }
             gate.send("pulse-alarm", value: request.detail(result))
+            if let lab=gate.labAlarm,lab.id==request.id{
+                gate.labAlarm=nil
+                let texts:[PulseAlarmRequest.Result:(String,String)]=[
+                    .scheduled:("Alarm Pulse został ustawiony.","Будильник Pulse установлен."),
+                    .denied:("Brak uprawnienia. Nie ustawiono alarmu.","Нет разрешения. Будильник не установлен."),
+                    .cancelled:("Anulowano. Nie ustawiono alarmu.","Отменено. Будильник не установлен."),
+                    .failed:("Nie udało się potwierdzić alarmu. Sprawdź listę w Pulse.","Установка не подтверждена. Проверь список в Pulse."),
+                    .stale:("Polecenie wygasło.","Команда устарела.")]
+                gate.afterDismissal{host in
+                    guard host.active,host.presentedViewController==nil,let line=texts[result] else{return}
+                    let a=UIAlertController(title:"ArtSoul Pulse",message:lab.polish ? line.0:line.1,preferredStyle:.alert)
+                    a.addAction(UIAlertAction(title:"OK",style:.default));host.present(a,animated:true)
+                }
+                return
+            }
             gate.deliverSuggestion()
         }
     }
@@ -741,7 +802,12 @@ private extension Gate {
         }
         cancelVoice()
         var label = PulseAlarmRequest.label(request.date, zone: request.zone)
-        var buttonTitle = String(localized: "Set alarm")
+        let labPL=labAlarm?.id==request.id ? labAlarm?.polish:nil
+        var buttonTitle = labPL.map{ $0 ? "Ustaw budzik":"Поставить будильник" } ?? String(localized: "Set alarm")
+        if let pl=labPL {
+            let formatter=DateFormatter();formatter.locale=Locale(identifier:pl ? "pl_PL":"ru_RU");formatter.timeZone=request.zone;formatter.dateStyle = .full;formatter.timeStyle = .short
+            label=formatter.string(from:request.date)+" · "+request.zone.identifier
+        }
         if let delivery = alarmDelivery, request.ticket != nil {
             guard let receipt = try? AlarmReceipt.prepare(delivery) else {
                 send("pulse-alarm", value: request.detail(.failed))
@@ -755,11 +821,11 @@ private extension Gate {
         } else { dropReceipt() }
         alarmReview = request
         let question = UIAlertController(
-            title: String(localized: "Set a one-time Pulse alarm?"),
+            title: labPL.map{ $0 ? "Ustawić jednorazowy budzik Pulse?":"Поставить разовый будильник Pulse?" } ?? String(localized: "Set a one-time Pulse alarm?"),
             message: label,
             preferredStyle: .alert
         )
-        question.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) {
+        question.addAction(UIAlertAction(title: labPL.map{ $0 ? "Anuluj":"Отмена" } ?? String(localized: "Cancel"), style: .cancel) {
             [weak self] _ in self?.finishAlarm(request, .cancelled)
         })
         question.addAction(UIAlertAction(title: buttonTitle, style: .default) {
